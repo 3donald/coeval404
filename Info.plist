@@ -2,15 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key><string>RimuoviMetadatiWeb</string>
-	<key>CFBundleIdentifier</key><string>studio.coeval.rimuovimetadatiweb</string>
-	<key>CFBundleName</key><string>Rimuovi Metadati Web</string>
-	<key>CFBundleDisplayName</key><string>Rimuovi Metadati Web</string>
+	<key>CFBundleExecutable</key><string>RemoveWebMetadata</string>
+	<key>CFBundleIdentifier</key><string>studio.coeval.removewebmetadata</string>
+	<key>CFBundleName</key><string>Remove Web Metadata</string>
+	<key>CFBundleDisplayName</key><string>Remove Web Metadata</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>3.0</string>
 	<key>CFBundleVersion</key><string>3</string>
-	<key>CFBundleDevelopmentRegion</key><string>it</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>LSMinimumSystemVersion</key><string>10.15</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
@@ -18,7 +18,7 @@
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleTypeName</key><string>Qualsiasi file</string>
+			<key>CFBundleTypeName</key><string>Any file</string>
 			<key>CFBundleTypeRole</key><string>Viewer</string>
 			<key>LSHandlerRank</key><string>None</string>
 			<key>LSItemContentTypes</key>

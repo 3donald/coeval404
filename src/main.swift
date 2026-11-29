@@ -1,4 +1,4 @@
-// Rimuovi Metadati Web
+// Remove Web Metadata
 // App nativa per macOS (10.15+). Toglie da file e cartelle i dati di download
 // (provenienza web, quarantena, data di download), le info interne dei file
 // Office (autore, titolo, descrizione, azienda...) e dei PDF (autore, titolo,
@@ -12,18 +12,18 @@ import Darwin
 // MARK: - Pulizia
 
 let targetAttrs: [(String, String)] = [
-    ("com.apple.metadata:kMDItemWhereFroms", "provenienza web"),
-    ("com.apple.quarantine", "quarantena"),
-    ("com.apple.metadata:kMDItemDownloadedDate", "data di download"),
+    ("com.apple.metadata:kMDItemWhereFroms", "where from"),
+    ("com.apple.quarantine", "quarantine"),
+    ("com.apple.metadata:kMDItemDownloadedDate", "download date"),
 ]
 
 let officeExt: Set<String> = ["docx", "docm", "dotx", "xlsx", "xlsm", "xltx", "pptx", "pptm", "ppsx", "potx"]
 let coreFields: [(String, String)] = [
-    ("dc:creator", "autore"), ("cp:lastModifiedBy", "ultima modifica di"),
-    ("dc:description", "descrizione"), ("dc:subject", "oggetto"), ("dc:title", "titolo"),
-    ("cp:keywords", "parole chiave"), ("cp:category", "categoria"),
+    ("dc:creator", "author"), ("cp:lastModifiedBy", "last modified by"),
+    ("dc:description", "description"), ("dc:subject", "subject"), ("dc:title", "title"),
+    ("cp:keywords", "keywords"), ("cp:category", "category"),
 ]
-let appFields: [(String, String)] = [("Company", "azienda"), ("Manager", "responsabile")]
+let appFields: [(String, String)] = [("Company", "company"), ("Manager", "manager")]
 
 enum Outcome { case ok, empty, failed }
 
@@ -38,7 +38,7 @@ struct CleanError: Error, CustomStringConvertible {
     init(_ d: String) { description = d }
 }
 
-let permissionHint = "permesso negato: aggiungi Rimuovi Metadati Web in Preferenze di Sistema > Sicurezza e Privacy > Privacy > Accesso completo al disco"
+let permissionHint = "permission denied: add Remove Web Metadata in System Preferences > Security & Privacy > Privacy > Full Disk Access"
 
 func posixError(_ code: Int32) -> CleanError {
     if code == EPERM || code == EACCES { return CleanError(permissionHint) }
@@ -68,7 +68,7 @@ func cleanAttrs(_ path: String) throws -> [String] {
     }
     let left = Set(try listAttrs(path))
     if targetAttrs.contains(where: { left.contains($0.0) }) {
-        throw lastError ?? CleanError("dati di download ancora presenti")
+        throw lastError ?? CleanError("download data still present")
     }
     return found.map { $0.1 }
 }
@@ -148,9 +148,9 @@ func cleanOffice(_ path: String) throws -> [String] {
     defer { try? fm.removeItem(atPath: work) }
     do { try fm.copyItem(atPath: path, toPath: work) } catch { throw CleanError(permissionHint) }
     let (zs, zerr) = run("/usr/bin/zip", ["-q", "-X", work] + changed, cwd: tmp)
-    if zs != 0 { throw CleanError("aggiornamento del documento non riuscito, file lasciato com'era (\(zerr.trimmingCharacters(in: .whitespacesAndNewlines)))") }
+    if zs != 0 { throw CleanError("document update failed, file left unchanged (\(zerr.trimmingCharacters(in: .whitespacesAndNewlines)))") }
     let (ts, _) = run("/usr/bin/unzip", ["-tqq", work])
-    if ts != 0 { throw CleanError("copia di controllo non valida, file lasciato com'era") }
+    if ts != 0 { throw CleanError("verification copy invalid, file left unchanged") }
     try overwriteInPlace(path, with: work)
     return removed
 }
@@ -212,9 +212,9 @@ func blankProducer(_ data: Data) -> Data? {
 
 func cleanPDF(_ path: String) throws -> [String] {
     let fields: [(PDFDocumentAttribute, String)] = [
-        (.authorAttribute, "autore"), (.creatorAttribute, "creato con"),
-        (.producerAttribute, "software di codifica"), (.titleAttribute, "titolo"),
-        (.subjectAttribute, "oggetto"), (.keywordsAttribute, "parole chiave"),
+        (.authorAttribute, "author"), (.creatorAttribute, "content creator"),
+        (.producerAttribute, "encoding software"), (.titleAttribute, "title"),
+        (.subjectAttribute, "subject"), (.keywordsAttribute, "keywords"),
     ]
     var removed: [String] = []
     var producerPresent = false
@@ -226,8 +226,8 @@ func cleanPDF(_ path: String) throws -> [String] {
 
     // 1. legge i campi; se serve, riscrive il PDF senza di essi
     let (pageTotal, rewrote): (Int, Bool) = try autoreleasepool {
-        guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { throw CleanError("PDF non leggibile") }
-        if doc.isEncrypted { throw CleanError("PDF protetto da password, lasciato com'era") }
+        guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { throw CleanError("PDF could not be read") }
+        if doc.isEncrypted { throw CleanError("password-protected PDF, left unchanged") }
         let attrs = doc.documentAttributes ?? [:]
         for (key, label) in fields {
             guard let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] else { continue }
@@ -245,17 +245,17 @@ func cleanPDF(_ path: String) throws -> [String] {
             if let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] { keep[key.rawValue] = v }
         }
         doc.documentAttributes = keep
-        if !doc.write(to: URL(fileURLWithPath: tmp)) { throw CleanError("scrittura non riuscita, file lasciato com'era") }
+        if !doc.write(to: URL(fileURLWithPath: tmp)) { throw CleanError("write failed, file left unchanged") }
         return (n, true)
     }
     if !rewrote && !producerPresent { return [] }
 
-    // 2. toglie la voce "software di codifica" che macOS aggiunge salvando
+    // 2. toglie la voce "encoding software" che macOS aggiunge salvando
     let source = rewrote ? tmp : path
-    guard let data = fm.contents(atPath: source) else { throw CleanError("PDF non leggibile") }
+    guard let data = fm.contents(atPath: source) else { throw CleanError("PDF could not be read") }
     if let patched = blankProducer(data) {
         do { try patched.write(to: URL(fileURLWithPath: tmp)) } catch { throw CleanError(permissionHint) }
-        if !removed.contains("software di codifica") { removed.append("software di codifica") }
+        if !removed.contains("encoding software") { removed.append("encoding software") }
     } else if !rewrote {
         return []
     }
@@ -265,8 +265,8 @@ func cleanPDF(_ path: String) throws -> [String] {
         guard let check = PDFDocument(url: URL(fileURLWithPath: tmp)) else { return false }
         return check.pageCount == pageTotal
     }
-    if !ok { throw CleanError("copia di controllo non valida, file lasciato com'era") }
-    if xmpBefore && !fileContains(tmp, "x:xmpmeta") { removed.append("metadati XMP") }
+    if !ok { throw CleanError("verification copy invalid, file left unchanged") }
+    if xmpBefore && !fileContains(tmp, "x:xmpmeta") { removed.append("XMP metadata") }
     if removed.isEmpty { return [] }
     try overwriteInPlace(path, with: tmp)
     return removed
@@ -295,23 +295,23 @@ func process(_ path: String) -> CleanResult {
         if officeExt.contains(ext) {
             do {
                 let r = try cleanOffice(path)
-                if !r.isEmpty { notes.append("tolto dal documento: " + r.joined(separator: ", ")) }
-            } catch { errors.append("info interne: \(error)") }
+                if !r.isEmpty { notes.append("removed from document: " + r.joined(separator: ", ")) }
+            } catch { errors.append("document info: \(error)") }
         } else if ext == "pdf" {
             do {
                 let r = try cleanPDF(path)
-                if !r.isEmpty { notes.append("tolto dal PDF: " + r.joined(separator: ", ")) }
-            } catch { errors.append("info interne: \(error)") }
+                if !r.isEmpty { notes.append("removed from PDF: " + r.joined(separator: ", ")) }
+            } catch { errors.append("document info: \(error)") }
         }
     }
     do {
         let r = try cleanAttrs(path)
-        if !r.isEmpty { notes.append("tolto: " + r.joined(separator: ", ")) }
+        if !r.isEmpty { notes.append("removed: " + r.joined(separator: ", ")) }
     } catch { errors.append("\(error)") }
     if !notes.isEmpty && !isSymlink(path) { refreshIndex(path) }
     if !errors.isEmpty { return CleanResult(path: path, outcome: .failed, detail: (errors + notes).joined(separator: "; ")) }
     if !notes.isEmpty { return CleanResult(path: path, outcome: .ok, detail: notes.joined(separator: "; ")) }
-    return CleanResult(path: path, outcome: .empty, detail: "niente da togliere")
+    return CleanResult(path: path, outcome: .empty, detail: "nothing to remove")
 }
 
 /// Il percorso stesso piu, per le cartelle, tutto quello che contengono.
@@ -397,7 +397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var dropBox: NSView!
     var status: NSTextField!
     var log: NSTextView!
-    let worker = DispatchQueue(label: "rimuovi.metadati.worker")
+    let worker = DispatchQueue(label: "remove.web.metadata.worker")
     var pending = 0
     var counts = (ok: 0, empty: 0, failed: 0)
     var pendingOpen: [String] = []
@@ -424,25 +424,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Informazioni su Rimuovi Metadati Web", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Remove Web Metadata", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Nascondi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Remove Web Metadata", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Esci da Rimuovi Metadati Web", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Remove Web Metadata", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         let fileItem = NSMenuItem()
         main.addItem(fileItem)
         let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(withTitle: "Scegli file…", action: #selector(pickFiles), keyEquivalent: "o")
-        fileMenu.addItem(withTitle: "Scegli cartella…", action: #selector(pickFolder), keyEquivalent: "O")
+        fileMenu.addItem(withTitle: "Choose Files…", action: #selector(pickFiles), keyEquivalent: "o")
+        fileMenu.addItem(withTitle: "Choose Folder…", action: #selector(pickFolder), keyEquivalent: "O")
         fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "Chiudi", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
         let editItem = NSMenuItem()
         main.addItem(editItem)
-        let editMenu = NSMenu(title: "Modifica")
-        editMenu.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
         NSApp.mainMenu = main
     }
@@ -466,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 540),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "Rimuovi Metadati Web"
+        window.title = "Remove Web Metadata"
         window.minSize = NSSize(width: 520, height: 440)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = cBG
@@ -485,19 +485,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dropBox.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(dropBox)
 
-        dropLabel = label("Trascina qui file o cartelle", size: 20, color: cFG, weight: .medium)
+        dropLabel = label("Drop files or folders here", size: 20, color: cFG, weight: .medium)
         dropLabel.alignment = .center
-        let sub = label("provenienza web, quarantena, data di download, info di Office e PDF", size: 12, color: cMuted)
+        let sub = label("where from, quarantine, download date, Office and PDF info", size: 12, color: cMuted)
         sub.alignment = .center
         dropBox.addSubview(dropLabel)
         dropBox.addSubview(sub)
 
-        let bFiles = button("Scegli file…", #selector(pickFiles))
-        let bFolder = button("Scegli cartella…", #selector(pickFolder))
-        let bClear = button("Svuota elenco", #selector(clearLog))
+        let bFiles = button("Choose Files…", #selector(pickFiles))
+        let bFolder = button("Choose Folder…", #selector(pickFolder))
+        let bClear = button("Clear List", #selector(clearLog))
         [bFiles, bFolder, bClear].forEach { root.addSubview($0) }
 
-        status = label("Pronto", size: 12, color: cMuted)
+        status = label("Ready", size: 12, color: cMuted)
         root.addSubview(status)
 
         let scroll = NSTextView.scrollableTextView()
@@ -550,7 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func pickFiles() {
         let p = NSOpenPanel()
-        p.title = "Scegli i file da pulire"
+        p.title = "Choose the files to clean"
         p.canChooseFiles = true
         p.canChooseDirectories = false
         p.allowsMultipleSelection = true
@@ -561,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func pickFolder() {
         let p = NSOpenPanel()
-        p.title = "Scegli la cartella da pulire"
+        p.title = "Choose the folder to clean"
         p.canChooseFiles = false
         p.canChooseDirectories = true
         p.allowsMultipleSelection = true
@@ -572,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func clearLog() {
         log.textStorage?.setAttributedString(NSAttributedString(string: ""))
-        if pending == 0 { counts = (0, 0, 0); setStatus("Pronto", cMuted) }
+        if pending == 0 { counts = (0, 0, 0); setStatus("Ready", cMuted) }
     }
 
     func setStatus(_ t: String, _ c: NSColor) {
@@ -601,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if paths.isEmpty { return }
         if pending == 0 { counts = (0, 0, 0) }
         pending += 1
-        setStatus("Pulizia in corso…", cMuted)
+        setStatus("Cleaning…", cMuted)
         worker.async {
             for p in paths {
                 for item in expand(p) {
@@ -615,7 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                         // dentro le cartelle mostra solo i file toccati o falliti
                         if r.outcome != .empty || top { self.append(r) }
-                        self.setStatus("Pulizia in corso… \(self.counts.ok + self.counts.empty + self.counts.failed) elementi controllati", cMuted)
+                        self.setStatus("Cleaning… \(self.counts.ok + self.counts.empty + self.counts.failed) items checked", cMuted)
                     }
                 }
             }
@@ -627,7 +627,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pending -= 1
         if pending > 0 { return }
         let c = counts
-        setStatus("\(c.ok) puliti, \(c.empty) senza niente da togliere, \(c.failed) errori", c.failed > 0 ? cRed : cGreen)
+        setStatus("\(c.ok) cleaned, \(c.empty) already clean, \(c.failed) errors", c.failed > 0 ? cRed : cGreen)
         NSSound(named: c.failed > 0 ? "Basso" : "Glass")?.play()
     }
 }

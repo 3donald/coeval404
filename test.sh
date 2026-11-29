@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prova l'app su file veri: attributi di download, docx e PDF con autore.
 set -uo pipefail
-BIN="build/Rimuovi Metadati Web.app/Contents/MacOS/RimuoviMetadatiWeb"
+BIN="build/Remove Web Metadata.app/Contents/MacOS/RemoveWebMetadata"
 T="$(mktemp -d)/Download di prova"
 mkdir -p "$T/sottocartella"
 FAIL=0

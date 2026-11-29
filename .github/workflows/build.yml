@@ -1,4 +1,4 @@
-name: Build Rimuovi Metadati Web
+name: Build Remove Web Metadata
 on:
   push:
     branches: [rimuovi-metadati]
@@ -18,10 +18,10 @@ jobs:
       - name: Screenshot
         continue-on-error: true
         run: |
-          open "build/Rimuovi Metadati Web.app"
+          open "build/Remove Web Metadata.app"
           sleep 6
           screencapture -x dist/screenshot.png || true
-          pkill RimuoviMetadatiWeb || true
+          pkill RemoveWebMetadata || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -30,7 +30,7 @@ jobs:
       - name: Save app in branch
         run: |
           mkdir -p release
-          cp "dist/Rimuovi Metadati Web.zip" release/
+          cp "dist/Remove Web Metadata.zip" release/
           cp dist/screenshot.png release/ 2>/dev/null || true
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
