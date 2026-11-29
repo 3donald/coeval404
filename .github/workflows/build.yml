@@ -2,7 +2,10 @@ name: Build Rimuovi Metadati Web
 on:
   push:
     branches: [rimuovi-metadati]
+    paths-ignore: ['release/**']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: macos-latest
@@ -24,3 +27,13 @@ jobs:
         with:
           name: rimuovi-metadati-web
           path: dist/
+      - name: Save app in branch
+        run: |
+          mkdir -p release
+          cp "dist/Rimuovi Metadati Web.zip" release/
+          cp dist/screenshot.png release/ 2>/dev/null || true
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add release
+          git commit -m "App compilata e testata [skip ci]" || exit 0
+          git push
