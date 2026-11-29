@@ -45,3 +45,16 @@ out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
 for o in offs: out += b"%010d 00000 n \n" % o
 out += b"trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
 open(os.path.join(d, 'scheda prova.pdf'), 'wb').write(out)
+
+q = (b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+objs2 = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+ b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
+ b"<< /CreationDate (D:20240101000000Z) /Producer (macOS Versione 10.15.7 \\(Build 19H2\\) Quartz PDFContext) >>"]
+out = bytearray(b"%PDF-1.4\n"); offs = []
+for i, o in enumerate(objs2, 1):
+    offs.append(len(out)); out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs2) + 1)
+for o in offs: out += b"%010d 00000 n \n" % o
+out += b"trailer\n<< /Size %d /Root 1 0 R /Info 4 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs2) + 1, x)
+open(os.path.join(d, 'gia pulito.pdf'), 'wb').write(out)

@@ -165,6 +165,51 @@ func fileContains(_ path: String, _ needle: String) -> Bool {
     return d.range(of: Data(needle.utf8)) != nil
 }
 
+/// Cancella dal file la voce /Producer (software di codifica) sostituendola con spazi:
+/// le posizioni dei byte restano uguali, quindi il PDF resta valido.
+func blankProducer(_ data: Data) -> Data? {
+    var b = [UInt8](data)
+    let key = Array("/Producer".utf8)
+    let n = b.count
+    var changed = false
+    var i = 0
+    func isSpace(_ c: UInt8) -> Bool { c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x0C || c == 0x00 }
+    while i + key.count < n {
+        if b[i] == 0x2F {
+            var match = true
+            for k in 0..<key.count where b[i + k] != key[k] { match = false; break }
+            if match {
+                var j = i + key.count
+                while j < n && isSpace(b[j]) { j += 1 }
+                var end = -1
+                if j < n && b[j] == 0x28 {            // stringa (....)
+                    var depth = 0
+                    var k = j
+                    while k < n {
+                        let c = b[k]
+                        if c == 0x5C { k += 2; continue }
+                        if c == 0x28 { depth += 1 }
+                        else if c == 0x29 { depth -= 1; if depth == 0 { end = k; break } }
+                        k += 1
+                    }
+                } else if j + 1 < n && b[j] == 0x3C && b[j + 1] != 0x3C {   // stringa <hex>
+                    var k = j
+                    while k < n && b[k] != 0x3E { k += 1 }
+                    if k < n { end = k }
+                }
+                if end > 0 {
+                    for x in i...end { b[x] = 0x20 }
+                    changed = true
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    return changed ? Data(b) : nil
+}
+
 func cleanPDF(_ path: String) throws -> [String] {
     let fields: [(PDFDocumentAttribute, String)] = [
         (.authorAttribute, "autore"), (.creatorAttribute, "creato con"),
@@ -172,31 +217,50 @@ func cleanPDF(_ path: String) throws -> [String] {
         (.subjectAttribute, "oggetto"), (.keywordsAttribute, "parole chiave"),
     ]
     var removed: [String] = []
+    var producerPresent = false
     let xmpBefore = fileContains(path, "x:xmpmeta")
     let tmp = tmpSibling(path, ext: "pdf")
     try? FileManager.default.removeItem(atPath: tmp)
     defer { try? FileManager.default.removeItem(atPath: tmp) }
-    let pageTotal: Int = try autoreleasepool {
+    let fm = FileManager.default
+
+    // 1. legge i campi; se serve, riscrive il PDF senza di essi
+    let (pageTotal, rewrote): (Int, Bool) = try autoreleasepool {
         guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { throw CleanError("PDF non leggibile") }
         if doc.isEncrypted { throw CleanError("PDF protetto da password, lasciato com'era") }
         let attrs = doc.documentAttributes ?? [:]
         for (key, label) in fields {
             guard let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] else { continue }
             let t = pdfText(v).trimmingCharacters(in: .whitespacesAndNewlines)
-            // "Quartz PDFContext" e' la firma generica che macOS mette quando salva
-            if !t.isEmpty && !t.contains("Quartz PDFContext") && !t.contains("Rimuovi Metadati") { removed.append(label) }
+            if t.isEmpty { continue }
+            if key == .producerAttribute { producerPresent = true }
+            // la firma di macOS da sola si toglie senza riscrivere il PDF (passo 2)
+            if t.contains("Quartz PDFContext") { continue }
+            removed.append(label)
         }
-        if removed.isEmpty && !xmpBefore { return 0 }
+        let n = doc.pageCount
+        if removed.isEmpty && !xmpBefore { return (n, false) }
         var keep: [AnyHashable: Any] = [:]
         for key in [PDFDocumentAttribute.creationDateAttribute, .modificationDateAttribute] {
             if let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] { keep[key.rawValue] = v }
         }
         doc.documentAttributes = keep
-        let n = doc.pageCount
         if !doc.write(to: URL(fileURLWithPath: tmp)) { throw CleanError("scrittura non riuscita, file lasciato com'era") }
-        return n
+        return (n, true)
     }
-    if pageTotal == 0 { return [] }
+    if !rewrote && !producerPresent { return [] }
+
+    // 2. toglie la voce "software di codifica" che macOS aggiunge salvando
+    let source = rewrote ? tmp : path
+    guard let data = fm.contents(atPath: source) else { throw CleanError("PDF non leggibile") }
+    if let patched = blankProducer(data) {
+        do { try patched.write(to: URL(fileURLWithPath: tmp)) } catch { throw CleanError(permissionHint) }
+        if !removed.contains("software di codifica") { removed.append("software di codifica") }
+    } else if !rewrote {
+        return []
+    }
+
+    // 3. controllo: la copia si apre e ha le stesse pagine
     let ok: Bool = autoreleasepool {
         guard let check = PDFDocument(url: URL(fileURLWithPath: tmp)) else { return false }
         return check.pageCount == pageTotal

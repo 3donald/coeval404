@@ -37,6 +37,10 @@ check "pdf senza autore" '! grep -a -q "Mario Rossi" "$T/scheda prova.pdf"'
 check "pdf senza titolo" '! grep -a -q "Titolo Segreto" "$T/scheda prova.pdf"'
 check "pdf senza InDesign" '! grep -a -q "InDesign" "$T/scheda prova.pdf"'
 check "pdf senza Adobe PDF Library" '! grep -a -q "Adobe PDF Library" "$T/scheda prova.pdf"'
+check "pdf senza software di codifica" '! grep -a -q "/Producer" "$T/scheda prova.pdf"'
+check "pdf gia pulito: firma macOS tolta" '! grep -a -q "Quartz" "$T/gia pulito.pdf"'
+check "pdf gia pulito: data creazione conservata" 'grep -a -q "D:20240101" "$T/gia pulito.pdf"'
+check "pdf gia pulito ancora apribile" 'qlmanage -t -o /tmp "$T/gia pulito.pdf" >/dev/null 2>&1'
 check "pdf ancora apribile" 'mdls "$T/scheda prova.pdf" >/dev/null 2>&1 && qlmanage -t -o /tmp "$T/scheda prova.pdf" >/dev/null 2>&1'
 echo "--- metadati PDF dopo la pulizia"; mdls -name kMDItemAuthors -name kMDItemCreator -name kMDItemEncodingApplications -name kMDItemTitle "$T/scheda prova.pdf" || true
 strings "$T/scheda prova.pdf" | grep -E "Producer|Creator|Author" || true
