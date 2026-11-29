@@ -1,0 +1,26 @@
+name: Build Rimuovi Metadati Web
+on:
+  push:
+    branches: [rimuovi-metadati]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh
+      - name: Test
+        run: ./test.sh
+      - name: Screenshot
+        continue-on-error: true
+        run: |
+          open "build/Rimuovi Metadati Web.app"
+          sleep 6
+          screencapture -x dist/screenshot.png || true
+          pkill RimuoviMetadatiWeb || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rimuovi-metadati-web
+          path: dist/

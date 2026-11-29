@@ -1,0 +1,47 @@
+import sys, zipfile, os
+d = sys.argv[1]
+core = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+ '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+ 'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
+ 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+ '<dc:title>Titolo Segreto</dc:title><dc:creator>Mario Rossi</dc:creator>'
+ '<cp:lastModifiedBy>Mario Rossi</cp:lastModifiedBy><dc:description>Descrizione\nsu due righe</dc:description>'
+ '<dcterms:created xsi:type="dcterms:W3CDTF">2024-01-01T00:00:00Z</dcterms:created></cp:coreProperties>')
+app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+ '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+ '<Application>Microsoft Office Word</Application><Company>ACME Spa</Company></Properties>')
+ct = ('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+ '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+ '<Default Extension="xml" ContentType="application/xml"/>'
+ '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+ '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+ '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>')
+rels = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+ '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+ '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+ '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>')
+doc = ('<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+ '<w:body><w:p><w:r><w:t>Testo di prova</w:t></w:r></w:p></w:body></w:document>')
+with zipfile.ZipFile(os.path.join(d, 'documento prova.docx'), 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('[Content_Types].xml', ct); z.writestr('_rels/.rels', rels)
+    z.writestr('word/document.xml', doc); z.writestr('docProps/core.xml', core); z.writestr('docProps/app.xml', app)
+
+objs = [
+ b"<< /Type /Catalog /Pages 2 0 R >>",
+ b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+ b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>",
+ None,
+ b"<< /Author (Mario Rossi) /Title (Titolo Segreto) /Creator (Adobe InDesign) /Producer (Adobe PDF Library) /CreationDate (D:20240101000000Z) >>",
+ b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+]
+stream = b"BT /F1 18 Tf 30 100 Td (Pagina di prova) Tj ET"
+objs[3] = b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream"
+out = bytearray(b"%PDF-1.4\n")
+offs = []
+for i, o in enumerate(objs, 1):
+    offs.append(len(out)); out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+for o in offs: out += b"%010d 00000 n \n" % o
+out += b"trailer\n<< /Size %d /Root 1 0 R /Info 5 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open(os.path.join(d, 'scheda prova.pdf'), 'wb').write(out)
