@@ -1,0 +1,40 @@
+#!/bin/bash
+# Builds and tests Clean3000 Mail, then makes an unsigned .ipa for Sideloadly.
+set -euo pipefail
+cd "$(dirname "$0")"
+brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+xcodegen generate
+mkdir -p dist
+
+SIM=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["devices"]
+c=[(k,x) for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]
+c.sort(key=lambda t:t[0])
+print(c[-1][1]["udid"])')
+echo "Simulator: $SIM"
+
+# unit tests
+xcodebuild test -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -destination "id=$SIM" -quiet
+
+# simulator build and screenshots (demo data)
+xcodebuild -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -configuration Debug -sdk iphonesimulator \
+  -destination "id=$SIM" -derivedDataPath build/sim -quiet build
+xcrun simctl boot "$SIM" || true
+xcrun simctl bootstatus "$SIM" -b
+xcrun simctl install "$SIM" build/sim/Build/Products/Debug-iphonesimulator/Clean3000Mail.app
+xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail -demo
+sleep 8
+xcrun simctl io "$SIM" screenshot dist/screenshot-demo.png
+xcrun simctl terminate "$SIM" com.donaldgjoka.clean3000mail || true
+xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail
+sleep 6
+xcrun simctl io "$SIM" screenshot dist/screenshot-empty.png
+
+# device build, unsigned (Sideloadly signs it with your Apple ID)
+xcodebuild -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -configuration Release -sdk iphoneos \
+  -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet build
+rm -rf build/Payload && mkdir -p build/Payload
+cp -R build/dev/Build/Products/Release-iphoneos/Clean3000Mail.app build/Payload/
+(cd build && zip -qry ../dist/Clean3000-Mail.ipa Payload)
+ls -la dist

@@ -1,0 +1,29 @@
+name: Build Clean3000 Mail
+on:
+  push:
+    branches: [clean3000-mail]
+    paths-ignore: ['release/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: ./build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean3000-mail
+          path: dist/
+      - name: Save app in branch
+        run: |
+          mkdir -p release
+          cp dist/Clean3000-Mail.ipa dist/*.png release/
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add release
+          git commit -m "Clean3000 Mail built and tested [skip ci]" || exit 0
+          git push
