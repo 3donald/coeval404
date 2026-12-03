@@ -276,7 +276,7 @@ struct AttachmentsView: View {
             }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
-        .background(Theme.panel.opacity(0.97).ignoresSafeArea(edges: .bottom))
+        .background(Theme.panel.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
