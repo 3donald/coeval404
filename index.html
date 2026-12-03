@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean3000</title>
+<style>
+  :root {
+    --bg: #0e0e0f; --panel: #17171a; --line: #2a2a2f; --text: #f2f2f2; --dim: #8d8d95;
+    --accent: #d7ff3a; --warn: #ffb020; --danger: #ff4d3d; --ok: #3ddc84;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #222226; color: var(--text);
+    border-radius: 999px; padding: 8px 16px; }
+  button:hover { border-color: #55555d; }
+  button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+  button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
+  button.small { padding: 4px 11px; font-size: 12px; }
+  button:disabled { opacity: .4; cursor: default; }
+  input, select { font: inherit; background: #101012; color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 10px; }
+  a { color: var(--accent); }
+  header { position: sticky; top: 0; z-index: 5; background: rgba(14,14,15,.92); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 22px; }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: -.02em; }
+  .logo span { color: var(--accent); }
+  nav { display: flex; gap: 6px; }
+  nav button { background: transparent; }
+  nav button.on { background: var(--text); color: #111; border-color: var(--text); font-weight: 600; }
+  .disk { margin-left: auto; min-width: 260px; font-size: 12px; color: var(--dim); }
+  .bar { height: 6px; background: #26262b; border-radius: 99px; overflow: hidden; margin-top: 5px; }
+  .bar i { display: block; height: 100%; background: var(--text); border-radius: 99px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 24px 120px; }
+  .tab { display: none; } .tab.on { display: block; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
+  .toolbar .sep { width: 1px; height: 26px; background: var(--line); margin: 0 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 2px; font-size: 16px; }
+  .card .note { color: var(--dim); font-size: 12.5px; margin-bottom: 10px; }
+  .ghead { display: flex; align-items: baseline; gap: 12px; }
+  .ghead .total { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .row { display: grid; grid-template-columns: 26px 1fr 150px 92px 70px; gap: 10px; align-items: center;
+    padding: 8px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .row .name { font-weight: 600; word-break: break-word; }
+  .row .sub { color: var(--dim); font-size: 12px; word-break: break-all; }
+  .row .inote { color: var(--warn); font-size: 12px; }
+  .row .size { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .row .mini { height: 4px; background: #26262b; border-radius: 9px; overflow: hidden; }
+  .row .mini i { display: block; height: 100%; background: var(--accent); }
+  .badge { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px;
+    border-radius: 99px; margin-left: 6px; vertical-align: 1px; }
+  .badge.caution { background: rgba(255,176,32,.15); color: var(--warn); }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+  .empty { color: var(--dim); font-size: 13px; padding: 6px 0; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .stat { background: #101012; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+  .stat b { display: block; font-size: 22px; margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
+  .stat .lbl { color: var(--dim); font-size: 12px; }
+  .alert { border: 1px solid var(--warn); background: rgba(255,176,32,.07); color: #ffd38a; border-radius: 14px;
+    padding: 12px 16px; margin-bottom: 16px; font-size: 13px; }
+  .devices { display: flex; gap: 12px; flex-wrap: wrap; }
+  .device { background: #101012; border: 1px solid var(--line); border-radius: 16px; padding: 14px 18px; min-width: 240px; }
+  .device b { font-size: 15px; }
+  .device .sub { color: var(--dim); font-size: 12px; margin: 2px 0 10px; }
+  .device .err { color: var(--warn); font-size: 12px; margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--dim); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td .tip { color: var(--dim); font-size: 12px; margin-top: 3px; }
+  .help { color: var(--dim); font-size: 12.5px; }
+  .help li { margin: 3px 0; }
+  .form { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .form input { min-width: 230px; }
+  .acc { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .acc:first-child { border-top: 0; }
+  .acc .h { color: var(--dim); font-size: 12px; }
+  .acc .sp { margin-left: auto; display: flex; gap: 8px; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: rgba(23,23,26,.96);
+    backdrop-filter: blur(14px); border-top: 1px solid var(--line); padding: 12px 24px; display: flex;
+    align-items: center; gap: 12px; }
+  footer .info { font-weight: 600; font-variant-numeric: tabular-nums; }
+  footer .acts { margin-left: auto; display: flex; gap: 10px; }
+  #busy { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: center;
+    justify-content: center; }
+  #busy[hidden] { display: none; }
+  #busy .box { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 26px 34px;
+    text-align: center; max-width: 420px; }
+  .spin { width: 28px; height: 28px; border: 3px solid #333; border-top-color: var(--accent); border-radius: 50%;
+    margin: 0 auto 14px; animation: sp 0.8s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  #ask { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+  #ask[hidden] { display: none; }
+  #ask .box { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px 26px; max-width: 460px; }
+  #ask-msg { white-space: pre-line; margin-bottom: 18px; }
+  .ask-acts { display: flex; justify-content: flex-end; gap: 10px; }
+  #toasts { position: fixed; right: 20px; bottom: 80px; z-index: 30; display: flex; flex-direction: column; gap: 8px; }
+  .toast { background: #222226; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 12px;
+    padding: 10px 14px; max-width: 420px; font-size: 13px; white-space: pre-line; }
+  .toast.bad { border-left-color: var(--danger); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Clean<span>3000</span></div>
+  <nav>
+    <button data-tab="mac" class="on">Mac</button>
+    <button data-tab="iphone">iPhone</button>
+    <button data-tab="mail">Mail</button>
+  </nav>
+  <div class="disk" id="disk"><div id="disk-txt">Mac storage</div><div class="bar"><i id="disk-bar" style="width:0"></i></div></div>
+  <button class="small" id="quit">Quit</button>
+</header>
+
+<main>
+  <!-- MAC -->
+  <section class="tab on" id="tab-mac">
+    <div class="toolbar">
+      <button class="primary" id="mac-scan">Scan Mac</button>
+      <div class="sep"></div>
+      <span class="help">Large files over</span>
+      <select id="big-min">
+        <option value="200">200 MB</option>
+        <option value="500" selected>500 MB</option>
+        <option value="1000">1 GB</option>
+        <option value="5000">5 GB</option>
+      </select>
+      <button id="mac-big">Find large files</button>
+      <button id="mac-nm">Find node_modules</button>
+    </div>
+    <div id="fda" class="alert" hidden>
+      Some folders are locked by macOS (Trash, iPhone backups). To see them: System Preferences &gt; Security &amp; Privacy &gt;
+      Privacy &gt; Full Disk Access, unlock, add <b>Clean3000</b> (from Applications), then quit Clean3000 and open it again.
+    </div>
+    <div class="card" id="sys-card">
+      <div class="ghead"><h2>System (admin password)</h2></div>
+      <div class="note">Caches and logs of macOS itself, and Time Machine local snapshots. macOS asks for your password before each action.</div>
+      <div class="grid3">
+        <div class="stat"><div class="lbl">System caches</div><b id="sys-caches">-</b><button class="small" data-admin="sys_caches">Clean</button></div>
+        <div class="stat"><div class="lbl">Old system logs</div><b id="sys-logs">-</b><button class="small" data-admin="sys_logs">Clean</button></div>
+        <div class="stat"><div class="lbl">Time Machine local snapshots</div><b id="sys-snaps">-</b><button class="small" data-admin="tm_snapshots">Remove</button></div>
+      </div>
+    </div>
+    <div id="mac-groups"><div class="card"><div class="empty">Press Scan Mac to see what takes space.</div></div></div>
+  </section>
+
+  <!-- IPHONE -->
+  <section class="tab" id="tab-iphone">
+    <div class="toolbar">
+      <button class="primary" id="ip-find">Find iPhone</button>
+      <span class="help">Connect with the cable and unlock the iPhone. Wi-Fi works after the first cable connection.</span>
+    </div>
+    <div class="card" id="ip-devices-card" hidden><h2>Devices</h2><div class="note">Pick the iPhone to inspect.</div><div class="devices" id="ip-devices"></div></div>
+    <div id="ip-detail"></div>
+    <div class="card">
+      <h2>Good to know</h2>
+      <ul class="help">
+        <li><b>Wi-Fi:</b> with the cable connected, open Finder, select the iPhone and tick "Show this iPhone when on Wi-Fi". From then on Clean3000 finds it on the same network.</li>
+        <li><b>App caches:</b> iOS lets no outside app empty another app's cache. The list shows who is heavy; removing the app and reinstalling it from the App Store resets it.</li>
+        <li><b>Remove app:</b> deletes the app with all its data. For WhatsApp or Telegram make a chat backup first.</li>
+        <li><b>System Data:</b> iOS manages it alone. Restarting the iPhone and keeping iOS updated is what shrinks it.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- MAIL -->
+  <section class="tab" id="tab-mail">
+    <div class="card">
+      <h2>Accounts</h2>
+      <div class="note">The accounts you use in Mail on the iPhone. Emails you delete here disappear from the iPhone too.</div>
+      <div id="mail-accounts"><div class="empty">No account yet.</div></div>
+    </div>
+    <div class="card">
+      <h2>Add account</h2>
+      <div class="note">For Google accounts (coeval-magazine.com is one) use an <b>App Password</b>: create it at
+        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>
+        (it needs 2-Step Verification on). The password is saved only in the macOS Keychain.</div>
+      <div class="form">
+        <input id="ma-email" type="email" placeholder="Email address" autocomplete="off">
+        <input id="ma-pass" type="password" placeholder="App Password" autocomplete="new-password">
+        <input id="ma-host" type="text" placeholder="IMAP server (leave empty: auto)">
+        <button class="primary" id="ma-add">Add</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <select id="ms-acct"><option value="">All accounts</option></select>
+      <span class="help">Emails with attachments over</span>
+      <select id="ms-min">
+        <option value="2">2 MB</option>
+        <option value="5" selected>5 MB</option>
+        <option value="10">10 MB</option>
+        <option value="25">25 MB</option>
+      </select>
+      <button class="primary" id="ms-scan">Scan mail</button>
+    </div>
+    <div class="card" id="mail-results-card" hidden>
+      <div class="ghead"><h2>Emails with attachments</h2><span class="total" id="mail-total"></span></div>
+      <div class="note">Sorted by weight. "Move to Trash" keeps them 30 days in the Trash; use "Empty Trash" on the account to free the space right away.</div>
+      <table>
+        <thead><tr><th style="width:26px"><input type="checkbox" id="mail-all"></th><th>Date</th><th>From</th><th>Subject and attachments</th><th class="num">Size</th></tr></thead>
+        <tbody id="mail-rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span class="info" id="sel-info">Nothing selected</span>
+  <div class="acts" id="sel-acts"></div>
+</footer>
+
+<div id="busy" hidden><div class="box"><div class="spin"></div><div id="busy-msg">Working...</div></div></div>
+<div id="ask" hidden><div class="box"><div id="ask-msg"></div><div class="ask-acts"><button id="ask-no">Cancel</button><button class="primary" id="ask-yes">Continue</button></div></div></div>
+<div id="toasts"></div>
+
+<script>
+(function () {
+  "use strict";
+  var TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+  var tab = "mac";
+  var sel = { mac: new Map(), iphone: new Map(), mail: new Map() };
+  var macGroups = [];       // scan groups
+  var extraGroups = {};     // big, nm
+  var photos = null;        // iPhone photo group
+  var mailItems = [];
+
+  function $(s) { return document.querySelector(s); }
+  function el(tag, attrs) {
+    var e = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? "" : v);
+    });
+    for (var i = 2; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (c === null || c === undefined) continue;
+      if (Array.isArray(c)) c.forEach(function (x) { if (x) e.append(x); });
+      else e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return e;
+  }
+  function fmt(b) {
+    if (b === null || b === undefined) return "-";
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+    return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + " " + u[i];
+  }
+  function toast(msg, bad) {
+    var t = el("div", { class: "toast" + (bad ? " bad" : ""), text: msg });
+    $("#toasts").append(t);
+    setTimeout(function () { t.remove(); }, bad ? 9000 : 5000);
+  }
+  function api(name, body) {
+    return fetch("/api/" + name, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Clean3000-Token": TOKEN },
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().catch(function () { return { error: "Unexpected answer (" + r.status + ")" }; })
+        .then(function (j) { if (!r.ok || j.error) throw new Error(j.error || ("Error " + r.status)); return j; });
+    });
+  }
+  function run(msg, fn) {
+    $("#busy-msg").textContent = msg;
+    $("#busy").hidden = false;
+    return fn().catch(function (e) { toast(e.message, true); return null; })
+      .finally(function () { $("#busy").hidden = true; });
+  }
+  function ask(msg) {
+    return new Promise(function (resolve) {
+      $("#ask-msg").textContent = msg;
+      $("#ask").hidden = false;
+      function done(v) { $("#ask").hidden = true; $("#ask-yes").onclick = null; $("#ask-no").onclick = null; resolve(v); }
+      $("#ask-yes").onclick = function () { done(true); };
+      $("#ask-no").onclick = function () { done(false); };
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[href^='http']");
+    if (!a) return;
+    e.preventDefault();
+    api("open_url", { url: a.href }).catch(function () {});
+  });
+  function showErrors(list) {
+    if (list && list.length) toast(list.slice(0, 6).join("\n") + (list.length > 6 ? "\n..." : ""), true);
+  }
+
+  /* ---------------- tabs and footer */
+  document.querySelectorAll("nav button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      tab = b.dataset.tab;
+      document.querySelectorAll("nav button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      document.querySelectorAll(".tab").forEach(function (s) { s.classList.toggle("on", s.id === "tab-" + tab); });
+      if (tab === "mail") loadAccounts();
+      renderFooter();
+    });
+  });
+
+  function renderFooter() {
+    var m = sel[tab], total = 0;
+    m.forEach(function (v) { total += v.size || 0; });
+    $("#sel-info").textContent = m.size ? (m.size + " selected · " + fmt(total)) : "Nothing selected";
+    var acts = $("#sel-acts");
+    acts.textContent = "";
+    var none = !m.size;
+    if (tab === "mac") {
+      acts.append(el("button", { class: "danger", disabled: none, onclick: macClean, text: "Clean selected" }));
+    } else if (tab === "iphone") {
+      acts.append(el("button", { class: "primary", disabled: none, onclick: exportPhotos, text: "Export to Mac" }));
+    } else {
+      acts.append(el("button", { disabled: none, onclick: function () { mailAction(false, true); }, text: "Save attachments" }));
+      acts.append(el("button", { class: "primary", disabled: none, onclick: function () { mailAction(true, true); }, text: "Save and move to Trash" }));
+      acts.append(el("button", { class: "danger", disabled: none, onclick: function () { mailAction(true, false); }, text: "Move to Trash" }));
+    }
+  }
+
+  /* ---------------- generic group renderer */
+  function renderGroup(g, tabKey, opts) {
+    opts = opts || {};
+    var total = 0;
+    g.items.forEach(function (it) { total += it.size || 0; });
+    var max = g.items.length ? g.items[0].size || 1 : 1;
+    var all = el("input", { type: "checkbox", title: "Select all" });
+    var boxes = [];
+    var rows = g.items.map(function (it) {
+      var cb = el("input", { type: "checkbox" });
+      cb.checked = sel[tabKey].has(it.id);
+      cb.addEventListener("change", function () {
+        if (cb.checked) sel[tabKey].set(it.id, { size: it.size, risk: it.risk, name: it.name });
+        else sel[tabKey].delete(it.id);
+        renderFooter();
+      });
+      boxes.push(cb);
+      var nameLine = el("div", { class: "name" }, it.name,
+        it.risk === "caution" ? el("span", { class: "badge caution", text: "Caution" }) : null);
+      var reveal = it.reveal ? el("button", { class: "small", text: "Show", onclick: function () {
+        api("mac_reveal", { id: it.id }).catch(function (e) { toast(e.message, true); });
+      } }) : el("span");
+      return el("div", { class: "row" }, cb,
+        el("div", null, nameLine, el("div", { class: "sub", text: it.sub || "" }),
+          it.note ? el("div", { class: "inote", text: it.note }) : null),
+        el("div", { class: "mini" }, el("i", { style: "width:" + Math.max(2, Math.round(100 * it.size / max)) + "%" })),
+        el("div", { class: "size", text: fmt(it.size) }), reveal);
+    });
+    all.addEventListener("change", function () {
+      boxes.forEach(function (cb) { if (cb.checked !== all.checked) { cb.checked = all.checked; cb.dispatchEvent(new Event("change")); } });
+    });
+    return el("div", { class: "card" },
+      el("div", { class: "ghead" }, g.items.length ? all : null, el("h2", { text: g.title }),
+        el("span", { class: "total", text: g.items.length ? fmt(total) : "" })),
+      el("div", { class: "note", text: g.note || "" }),
+      g.items.length ? rows : el("div", { class: "empty", text: opts.empty || "Nothing to clean here." }));
+  }
+
+  /* ---------------- MAC */
+  function setDisk(d) {
+    if (!d) return;
+    $("#disk-txt").textContent = "Mac: " + fmt(d.free) + " free of " + fmt(d.total);
+    $("#disk-bar").style.width = Math.round(100 * d.used / d.total) + "%";
+  }
+  function renderMac() {
+    var box = $("#mac-groups");
+    box.textContent = "";
+    var list = [];
+    if (extraGroups.big) list.push(extraGroups.big);
+    if (extraGroups.nm) list.push(extraGroups.nm);
+    list = list.concat(macGroups);
+    if (!list.length) { box.append(el("div", { class: "card" }, el("div", { class: "empty", text: "Press Scan Mac to see what takes space." }))); return; }
+    list.forEach(function (g) { box.append(renderGroup(g, "mac")); });
+  }
+  function loadSystem() {
+    return api("mac_system").then(function (s) {
+      setDisk(s.disk);
+      $("#sys-caches").textContent = fmt(s.caches);
+      $("#sys-logs").textContent = fmt(s.logs);
+      $("#sys-snaps").textContent = s.snapshots + (s.snapshots === 1 ? " snapshot" : " snapshots");
+    }).catch(function () {});
+  }
+  $("#mac-scan").addEventListener("click", function () {
+    run("Scanning your Mac. This can take a minute...", function () {
+      return api("mac_scan").then(function (r) {
+        sel.mac.clear();
+        macGroups = r.groups;
+        setDisk(r.disk);
+        $("#fda").hidden = !!r.fda;
+        renderMac(); renderFooter();
+        return loadSystem();
+      });
+    });
+  });
+  $("#mac-big").addEventListener("click", function () {
+    run("Looking for large files in your home folder...", function () {
+      return api("mac_big", { min_mb: +$("#big-min").value }).then(function (r) {
+        extraGroups.big = r.group; renderMac();
+        if (!r.group.items.length) toast("No files over that size.");
+      });
+    });
+  });
+  $("#mac-nm").addEventListener("click", function () {
+    run("Looking for node_modules folders...", function () {
+      return api("mac_nm").then(function (r) {
+        extraGroups.nm = r.group; renderMac();
+        if (!r.group.items.length) toast("No node_modules folders found.");
+      });
+    });
+  });
+  document.querySelectorAll("[data-admin]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var a = b.dataset.admin;
+      var what = { sys_caches: "clean the macOS system caches", sys_logs: "delete old system logs",
+        tm_snapshots: "remove the Time Machine local snapshots (your backups on the external disk stay)" }[a];
+      ask("Clean3000 will " + what + ". macOS will ask for your password. Continue?").then(function (ok) { if (!ok) return;
+      run("Working with admin rights...", function () {
+        return api("mac_admin", { action: a }).then(function (r) {
+          setDisk(r.disk);
+          $("#sys-caches").textContent = fmt(r.system.caches);
+          $("#sys-logs").textContent = fmt(r.system.logs);
+          $("#sys-snaps").textContent = r.system.snapshots + " snapshots";
+          toast("Done. Space freed: " + fmt(r.freed) + (a === "tm_snapshots" ? "\nmacOS can take a few minutes to show it." : ""));
+        });
+      });
+      });
+    });
+  });
+  function macClean() {
+    var ids = Array.from(sel.mac.keys()), total = 0, caution = 0;
+    sel.mac.forEach(function (v) { total += v.size; if (v.risk === "caution") caution++; });
+    var msg = "Clean " + ids.length + " items (" + fmt(total) + ")?\n\nClose the apps involved first.";
+    if (caution) msg += "\n\n" + caution + " of them are marked CAUTION (iPhone backups, offline music, large files moved to the Trash). Go ahead only if you are sure.";
+    ask(msg).then(function (ok) { if (!ok) return;
+    run("Cleaning...", function () {
+      return api("mac_delete", { ids: ids }).then(function (r) {
+        var done = new Set(r.done);
+        done.forEach(function (id) { sel.mac.delete(id); });
+        macGroups.concat([extraGroups.big, extraGroups.nm]).forEach(function (g) {
+          if (g) g.items = g.items.filter(function (it) { return !done.has(it.id); });
+        });
+        setDisk(r.disk); renderMac(); renderFooter();
+        var m = "Space freed: " + fmt(r.freed);
+        if (r.trashed) m += "\nMoved to the Trash: " + fmt(r.trashed) + " (empty the Trash to free it)";
+        toast(m); showErrors(r.errors);
+      });
+    });
+    });
+  }
+
+  /* ---------------- IPHONE */
+  $("#ip-find").addEventListener("click", function () {
+    run("Looking for iPhone...", function () {
+      return api("iphone_devices").then(function (r) {
+        var box = $("#ip-devices");
+        box.textContent = "";
+        $("#ip-devices-card").hidden = false;
+        if (!r.devices.length) {
+          box.append(el("div", { class: "empty", text: "No iPhone found. Connect the cable, unlock the iPhone and press Find iPhone again." }));
+          return;
+        }
+        r.devices.forEach(function (d) {
+          box.append(el("div", { class: "device" },
+            el("b", { text: d.name || "iPhone" }),
+            el("div", { class: "sub", text: (d.ios ? "iOS " + d.ios + " · " : "") + (d.conn === "Network" ? "Wi-Fi" : "Cable") }),
+            d.ok ? el("button", { class: "primary small", text: "Inspect", onclick: function () { openDevice(d); } })
+                 : el("div", { class: "err", text: d.error || "Not ready" })));
+        });
+        if (r.devices.length === 1 && r.devices[0].ok) return openDevice(r.devices[0], true);
+      });
+    });
+  });
+
+  function openDevice(d, nested) {
+    var go = function () {
+      return api("iphone_overview", { udid: d.udid, conn: d.conn }).then(function (r) { renderIphone(d, r); });
+    };
+    return nested ? go() : run("Reading apps and storage. Wi-Fi is slower than the cable...", go);
+  }
+
+  function renderIphone(d, r) {
+    photos = null; sel.iphone.clear(); renderFooter();
+    var box = $("#ip-detail");
+    box.textContent = "";
+    var used = r.total && r.free != null ? r.total - r.free : null;
+    box.append(el("div", { class: "card" },
+      el("div", { class: "ghead" }, el("h2", { text: (r.name || "iPhone") + (r.ios ? " · iOS " + r.ios : "") }),
+        el("span", { class: "total", text: r.free != null ? fmt(r.free) + " free of " + fmt(r.total) : "" })),
+      used != null ? el("div", { class: "bar" }, el("i", { style: "width:" + Math.round(100 * used / r.total) + "%" })) : null));
+
+    var tbody = el("tbody");
+    r.apps.forEach(function (a) {
+      var btn = a.id ? el("button", { class: "small", text: "Remove app", onclick: function () {
+        ask("Remove " + a.name + " from the iPhone?\n\nThe app and ALL its data are deleted (" + fmt((a.data || 0) + (a.app || 0)) + "). You can reinstall it from the App Store, empty.\n\nFor WhatsApp, Telegram and similar, back up the chats first.").then(function (ok) { if (!ok) return;
+        run("Removing " + a.name + "...", function () {
+          return api("iphone_uninstall", { id: a.id }).then(function () {
+            toast(a.name + " removed. Reinstall it from the App Store if you need it.");
+            tr.remove();
+          });
+        });
+        });
+      } }) : null;
+      var tr = el("tr", null,
+        el("td", null, el("div", { class: "name", text: a.name }), a.tip ? el("div", { class: "tip", text: a.tip }) : null),
+        el("td", { class: "num", text: fmt(a.data) }),
+        el("td", { class: "num", text: fmt(a.app) }),
+        el("td", { class: "num" }, el("b", { text: fmt((a.data || 0) + (a.app || 0)) })),
+        el("td", { class: "num" }, btn));
+      tbody.append(tr);
+    });
+    box.append(el("div", { class: "card" },
+      el("div", { class: "ghead" }, el("h2", { text: "Apps by weight" })),
+      el("div", { class: "note", text: "Documents and data = cache, downloads and chats stored by the app. Read the tip next to each app to clean it from inside, or remove and reinstall it." }),
+      el("table", null, el("thead", null, el("tr", null, el("th", { text: "App" }), el("th", { class: "num", text: "Data and cache" }),
+        el("th", { class: "num", text: "App" }), el("th", { class: "num", text: "Total" }), el("th"))), tbody)));
+
+    var photoBox = el("div");
+    box.append(el("div", { class: "card" },
+      el("div", { class: "ghead" }, el("h2", { text: "Heaviest photos and videos" })),
+      el("div", { class: "note", text: "Copy the heavy ones to the Mac (Downloads > Clean3000 > iPhone), then delete them in the Photos app on the iPhone. Clean3000 never deletes photos itself, so the Photos library stays healthy." }),
+      el("button", { text: "Scan photos and videos", onclick: function () {
+        run("Reading the camera roll. With many photos this takes a few minutes...", function () {
+          return api("iphone_photos", { udid: d.udid, conn: d.conn }).then(function (p) {
+            photos = { key: "photos", title: p.count + " files · " + fmt(p.total) + " in total", note: "The 300 heaviest.", items: p.items };
+            photoBox.textContent = "";
+            photoBox.append(renderGroup(photos, "iphone"));
+          });
+        });
+      } }), photoBox));
+  }
+
+  function exportPhotos() {
+    var ids = Array.from(sel.iphone.keys());
+    run("Copying " + ids.length + " files to the Mac...", function () {
+      return api("iphone_export", { ids: ids }).then(function (r) {
+        toast(r.saved + " files saved in\n" + r.folder + "\nNow delete them in Photos on the iPhone.");
+        showErrors(r.errors);
+      });
+    });
+  }
+
+  /* ---------------- MAIL */
+  function loadAccounts() {
+    return api("mail_accounts").then(renderAccounts).catch(function (e) { toast(e.message, true); });
+  }
+  function renderAccounts(r) {
+    var box = $("#mail-accounts"), selA = $("#ms-acct");
+    box.textContent = "";
+    var keep = selA.value;
+    selA.textContent = "";
+    selA.append(el("option", { value: "", text: "All accounts" }));
+    if (!r.accounts.length) box.append(el("div", { class: "empty", text: "No account yet. Add the ones you use in Mail on the iPhone." }));
+    r.accounts.forEach(function (a) {
+      selA.append(el("option", { value: a.email, text: a.email }));
+      box.append(el("div", { class: "acc" },
+        el("div", null, el("div", { class: "name", text: a.email }), el("div", { class: "h", text: a.host + (a.has_password ? "" : " · password missing") })),
+        el("div", { class: "sp" },
+          el("button", { class: "small", text: "Empty Trash", onclick: function () {
+            ask("Permanently delete everything in the Trash of " + a.email + "?\nThis cannot be undone.").then(function (ok) { if (!ok) return;
+            run("Emptying the Trash of " + a.email + "...", function () {
+              return api("mail_empty_trash", { email: a.email }).then(function (x) { toast(x.deleted + " emails deleted for good."); });
+            });
+            });
+          } }),
+          el("button", { class: "small", text: "Remove", onclick: function () {
+            ask("Remove " + a.email + " from Clean3000? The mailbox stays as it is.").then(function (ok) { if (!ok) return;
+            api("mail_remove", { email: a.email }).then(renderAccounts).catch(function (e) { toast(e.message, true); });
+            });
+          } }))));
+    });
+    selA.value = keep;
+  }
+  $("#ma-add").addEventListener("click", function () {
+    var body = { email: $("#ma-email").value.trim(), password: $("#ma-pass").value, host: $("#ma-host").value.trim() };
+    run("Checking the login...", function () {
+      return api("mail_add", body).then(function (r) {
+        $("#ma-pass").value = ""; $("#ma-email").value = ""; $("#ma-host").value = "";
+        renderAccounts(r); toast("Account added.");
+      });
+    });
+  });
+  $("#ms-scan").addEventListener("click", function () {
+    run("Searching emails with heavy attachments...", function () {
+      return api("mail_scan", { email: $("#ms-acct").value, min_mb: +$("#ms-min").value }).then(function (r) {
+        mailItems = r.items; sel.mail.clear(); renderMail(); renderFooter(); showErrors(r.errors);
+        if (!r.items.length) toast("No emails over that size.");
+      });
+    });
+  });
+  function renderMail() {
+    $("#mail-results-card").hidden = false;
+    var tb = $("#mail-rows"), total = 0;
+    tb.textContent = "";
+    $("#mail-all").checked = false;
+    mailItems.forEach(function (m) {
+      total += m.size;
+      var cb = el("input", { type: "checkbox" });
+      cb.addEventListener("change", function () {
+        if (cb.checked) sel.mail.set(m.id, { size: m.size, name: m.subject }); else sel.mail.delete(m.id);
+        renderFooter();
+      });
+      m._cb = cb;
+      tb.append(el("tr", null, el("td", null, cb), el("td", { text: m.date, style: "white-space:nowrap" }),
+        el("td", null, el("div", { text: m.from }), el("div", { class: "tip", text: m.account })),
+        el("td", null, el("div", { class: "name", text: m.subject }),
+          m.files.length ? el("div", { class: "tip", text: m.files.join(" · ") }) : null),
+        el("td", { class: "num" }, el("b", { text: fmt(m.size) }))));
+    });
+    $("#mail-total").textContent = mailItems.length + " emails · " + fmt(total);
+  }
+  $("#mail-all").addEventListener("change", function () {
+    var on = $("#mail-all").checked;
+    mailItems.forEach(function (m) { if (m._cb.checked !== on) { m._cb.checked = on; m._cb.dispatchEvent(new Event("change")); } });
+  });
+  function mailAction(trash, save) {
+    var ids = Array.from(sel.mail.keys());
+    var go = trash ? ask("Move " + ids.length + " emails to the Trash?" + (save ? "\nThe attachments are saved on the Mac first." : "\nThe attachments are NOT saved.") + "\nThey also disappear from Mail on the iPhone.") : Promise.resolve(true);
+    go.then(function (ok) { if (!ok) return;
+    run(save ? "Saving attachments..." : "Moving to Trash...", function () {
+      var p = save ? api("mail_save", { ids: ids }) : Promise.resolve(null);
+      return p.then(function (s) {
+        if (s) { toast(s.saved + " attachments saved in\n" + s.folder); showErrors(s.errors); }
+        if (!trash) return;
+        if (s && s.errors && s.errors.length) { toast("Some attachments were not saved, so nothing was moved to the Trash.", true); return; }
+        return api("mail_trash", { ids: ids }).then(function (r) {
+          var done = new Set(r.done);
+          mailItems = mailItems.filter(function (m) { return !done.has(m.id); });
+          done.forEach(function (id) { sel.mail.delete(id); });
+          renderMail(); renderFooter();
+          toast(r.moved + " emails moved to the Trash. Use Empty Trash on the account to free the space now.");
+          showErrors(r.errors);
+        });
+      });
+    });
+    });
+  }
+
+  /* ---------------- quit and start */
+  $("#quit").addEventListener("click", function () {
+    api("quit").catch(function () {}).then(function () {
+      document.body.textContent = "";
+      document.body.append(el("div", { style: "padding:60px;text-align:center;color:#8d8d95", text: "Clean3000 is closed." }));
+    });
+  });
+  if (!TOKEN) toast("Open Clean3000 from its app icon.", true);
+  loadSystem();
+  renderFooter();
+})();
+</script>
+</body>
+</html>

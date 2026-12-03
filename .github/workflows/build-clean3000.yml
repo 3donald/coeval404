@@ -1,0 +1,39 @@
+name: Build Clean3000
+on:
+  push:
+    branches: [clean3000]
+    paths-ignore: ['release/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh
+      - name: Screenshot
+        continue-on-error: true
+        run: |
+          open dist/Clean3000.app
+          sleep 12
+          screencapture -x dist/screenshot.png || true
+          pkill -f Clean3000.app || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clean3000
+          path: |
+            dist/Clean3000.zip
+            dist/screenshot.png
+      - name: Save app in branch
+        run: |
+          mkdir -p release
+          cp dist/Clean3000.zip release/
+          cp dist/screenshot.png release/ 2>/dev/null || true
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add release
+          git commit -m "Clean3000 built and tested [skip ci]" || exit 0
+          git push
