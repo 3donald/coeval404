@@ -36,7 +36,7 @@ pyinstaller --noconfirm --clean --windowed --name Clean3000 \
   --hidden-import pymobiledevice3.services.afc \
   --collect-submodules webview \
   --collect-data certifi \
-  --exclude-module IPython --exclude-module xonsh --exclude-module fastapi --exclude-module uvicorn \
+  --exclude-module fastapi --exclude-module uvicorn \
   --exclude-module google --exclude-module usb --exclude-module sslpsk_pmd3 --exclude-module pytun_pmd3 \
   --exclude-module tkinter --exclude-module pytest --exclude-module pymobiledevice3.cli \
   --exclude-module pymobiledevice3.remote --exclude-module pymobiledevice3.tunneld \
