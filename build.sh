@@ -13,7 +13,8 @@ fi
 "$PY" -m venv build/venv
 . build/venv/bin/activate
 python -m pip install --quiet --upgrade pip
-python -m pip install --quiet -r requirements.txt
+python -m pip install --quiet --only-binary cryptography,cffi,psutil,pillow,qh3,pyobjc-core -r requirements.txt
+python -m pip list 2>/dev/null | grep -i -E "cryptography|pymobiledevice3|pywebview|pyinstaller"
 
 # icon
 rm -rf build/Clean3000.iconset && mkdir -p build/Clean3000.iconset
