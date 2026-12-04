@@ -10,7 +10,7 @@ SIM=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 d=json.load(sys.stdin)["devices"]
 c=[(k,x) for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]
-c.sort(key=lambda t:t[0])
+c.sort(key=lambda t:(t[0], "Pro Max" in t[1]["name"], t[1]["name"]))
 print(c[-1][1]["udid"])')
 echo "Simulator: $SIM"
 
@@ -27,8 +27,12 @@ shot() { # name, launch args...
   local name=$1; shift
   xcrun simctl terminate "$SIM" com.donaldgjoka.clean3000mail 2>/dev/null || true
   xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail -demo "$@"
-  sleep 7
+  sleep 10
   xcrun simctl io "$SIM" screenshot "dist/$name.png"
+  if ! xcrun simctl spawn "$SIM" launchctl list | grep -q clean3000mail; then
+    echo "!! $name: app is not running (crash?)"
+    xcrun simctl spawn "$SIM" log show --last 40s --style compact --predicate 'process == "Clean3000Mail"' | tail -40 || true
+  fi
 }
 shot screenshot-attachments
 shot screenshot-storage -tab 1
@@ -44,4 +48,5 @@ xcodebuild -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -configuration
 rm -rf build/Payload && mkdir -p build/Payload
 cp -R build/dev/Build/Products/Release-iphoneos/Clean3000Mail.app build/Payload/
 (cd build && zip -qry ../dist/Clean3000-Mail.ipa Payload)
+find ~/Library/Logs/DiagnosticReports -iname "*Clean3000*" -mmin -60 2>/dev/null | while read f; do echo "== $f"; head -c 6000 "$f"; done
 ls -la dist

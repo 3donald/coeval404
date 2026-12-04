@@ -230,6 +230,7 @@ struct StorageView: View {
                 .background(RoundedRectangle(cornerRadius: 11).fill(Theme.button))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                 Text(store.scanned || bytes == nil || title.hasPrefix("Clean3000") ? sub : "Scan first")
                     .font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(1)
             }
