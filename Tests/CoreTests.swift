@@ -73,4 +73,38 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(MailService.safeName("a/b:c?"), "a-b-c-")
         XCTAssertEqual([1, 2, 3, 4, 5].chunked(2).count, 3)
     }
+
+    func testGoogleSchemeAndPKCE() {
+        XCTAssertEqual(GoogleAuth.callbackScheme(for: "123-abc.apps.googleusercontent.com"), "com.googleusercontent.apps.123-abc")
+        XCTAssertNil(GoogleAuth.callbackScheme(for: "not-a-client-id"))
+        XCTAssertNil(GoogleAuth.callbackScheme(for: ".apps.googleusercontent.com"))
+        XCTAssertEqual(GoogleAuth.challenge(for: "dBjftJeZ4CVP-mJ92IjCuxBGmiRSXaWo6kFfdA7HjSPd"), "gGCVFDCfcO1JXZYYRNlNQgyenadFROZb0OWYWPTLHFQ")
+        let r = GoogleAuth.makeRequest(clientID: " 123-abc.apps.googleusercontent.com ", loginHint: "donald@conforma-magazine.com")!
+        let q = URLComponents(url: r.url, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(q.first { $0.name == "redirect_uri" }?.value, "com.googleusercontent.apps.123-abc:/oauth2redirect")
+        XCTAssertEqual(q.first { $0.name == "client_id" }?.value, "123-abc.apps.googleusercontent.com")
+        XCTAssertEqual(q.first { $0.name == "code_challenge" }?.value, GoogleAuth.challenge(for: r.verifier))
+        XCTAssertEqual(q.first { $0.name == "login_hint" }?.value, "donald@conforma-magazine.com")
+    }
+
+    func testGoogleCallbackAndTokens() throws {
+        let ok = URL(string: "com.googleusercontent.apps.1:/oauth2redirect?state=S1&code=4/abc")!
+        XCTAssertEqual(try GoogleAuth.code(from: ok, state: "S1"), "4/abc")
+        XCTAssertThrowsError(try GoogleAuth.code(from: ok, state: "S2"))
+        XCTAssertThrowsError(try GoogleAuth.code(from: URL(string: "x:/r?error=access_denied&state=S1")!, state: "S1"))
+        let body = #"{"access_token":"ya29","expires_in":3599,"refresh_token":"1//r","id_token":"eyJhbGciOiJSUzI1NiJ9.eyJlbWFpbCI6ICJkb25hbGRAY29uZm9ybWEtbWFnYXppbmUuY29tIiwgInN1YiI6ICIxIn0.sig"}"#
+        let t = try GoogleAuth.parseTokens(Data(body.utf8))
+        XCTAssertEqual(t.accessToken, "ya29")
+        XCTAssertEqual(t.refreshToken, "1//r")
+        XCTAssertEqual(t.email, "donald@conforma-magazine.com")
+        XCTAssertThrowsError(try GoogleAuth.parseTokens(Data(#"{"error":"invalid_grant"}"#.utf8)))
+        XCTAssertEqual(GoogleAuth.xoauth2(email: "a@b.com", accessToken: "tok"), "dXNlcj1hQGIuY29tAWF1dGg9QmVhcmVyIHRvawEB")
+        XCTAssertEqual(String(decoding: GoogleAuth.formBody([("a", "x y/z"), ("b", "4/0")]), as: UTF8.self), "a=x%20y%2Fz&b=4%2F0")
+    }
+
+    func testAccountDecodesOldFormat() throws {
+        let old = #"[{"email":"a@b.com","host":"imap.b.com"}]"#
+        let a = try JSONDecoder().decode([MailAccount].self, from: Data(old.utf8))
+        XCTAssertEqual(a.first?.usesGoogle, false)
+    }
 }

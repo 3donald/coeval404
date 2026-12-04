@@ -72,8 +72,72 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Google sign-in
+
+    private let clientIDsKey = "google.clientIDs"
+
+    func savedClientID(for email: String) -> String {
+        let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
+        let map = UserDefaults.standard.dictionary(forKey: clientIDsKey) as? [String: String] ?? [:]
+        return map[domain] ?? map.values.first ?? ""
+    }
+
+    private func rememberClientID(_ id: String, for email: String) {
+        let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
+        var map = UserDefaults.standard.dictionary(forKey: clientIDsKey) as? [String: String] ?? [:]
+        map[domain] = id
+        UserDefaults.standard.set(map, forKey: clientIDsKey)
+    }
+
+    /// `authenticate` opens Google's page (ASWebAuthenticationSession) and returns the callback URL.
+    func addGoogleAccount(email: String, clientID: String,
+                          authenticate: (URL, String) async throws -> URL) async {
+        let hint = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard GoogleAuth.isValidClientID(id), let request = GoogleAuth.makeRequest(clientID: id, loginHint: hint) else {
+            show("Paste the Client ID from Google Cloud. It ends with .apps.googleusercontent.com", error: true)
+            return
+        }
+        let callback: URL
+        do {
+            callback = try await authenticate(request.url, request.callbackScheme)
+        } catch {
+            let ns = error as NSError
+            if ns.domain == "com.apple.AuthenticationServices.WebAuthenticationSession" && ns.code == 1 { return } // closed by the user
+            show(error.localizedDescription, error: true)
+            return
+        }
+        await run("Checking the Google sign-in...") {
+            let code = try GoogleAuth.code(from: callback, state: request.state)
+            let tokens = try await GoogleAuth.exchange(code: code, request: request, clientID: id)
+            guard let mail = (tokens.email ?? (hint.isEmpty ? nil : hint))?.lowercased() else {
+                throw IMAPError.login("Google did not say which account signed in. Write the email and retry.")
+            }
+            if !hint.isEmpty && mail != hint {
+                throw IMAPError.login("You signed in as \(mail), but the email field says \(hint). Retry and pick the right account on Google.")
+            }
+            guard let refresh = tokens.refreshToken else {
+                throw IMAPError.login("Google did not allow offline access. Remove Clean3000 Mail from myaccount.google.com/permissions and sign in again.")
+            }
+            await GoogleTokens.shared.store(tokens.accessToken, expiresIn: tokens.expiresIn, for: mail)
+            var account = MailAccount(email: mail, host: "imap.gmail.com")
+            account.googleClientID = id
+            let client = try await MailService.open(account)
+            await client.logout()
+            try Keychain.set(refresh, for: GoogleAuth.keychainKey(mail))
+            Keychain.delete(mail)
+            rememberClientID(id, for: mail)
+            accounts.removeAll { $0.id == account.id }
+            accounts.append(account)
+            persist()
+            show("\(mail) signed in with Google.")
+        }
+    }
+
     func removeAccount(_ account: MailAccount) {
         Keychain.delete(account.email)
+        Keychain.delete(GoogleAuth.keychainKey(account.email))
+        Task { await GoogleTokens.shared.forget(account.email) }
         accounts.removeAll { $0.id == account.id }
         items.removeAll { $0.account.lowercased() == account.id }
         selected = selected.filter { id in items.contains { $0.id == id } }
@@ -138,8 +202,8 @@ final class AppModel: ObservableObject {
 
     private func loadDemo() {
         if accounts.isEmpty {
-            accounts = [MailAccount(email: "donald.gjoka@coeval-magazine.com", host: "imap.gmail.com"),
-                        MailAccount(email: "donald@conforma-magazine.com", host: "imap.gmail.com")]
+            accounts = [MailAccount(email: "donald.gjoka@coeval-magazine.com", host: "imap.gmail.com", googleClientID: "demo.apps.googleusercontent.com"),
+                        MailAccount(email: "donald@conforma-magazine.com", host: "imap.gmail.com", googleClientID: "demo.apps.googleusercontent.com")]
         }
         let now = Date()
         func d(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }

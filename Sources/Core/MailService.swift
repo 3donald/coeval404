@@ -4,7 +4,10 @@ import Security
 struct MailAccount: Codable, Identifiable, Hashable {
     var email: String
     var host: String
+    /// Set when the account signs in with Google instead of a password.
+    var googleClientID: String? = nil
     var id: String { email.lowercased() }
+    var usesGoogle: Bool { googleClientID != nil }
 }
 
 struct MailItem: Identifiable, Hashable {
@@ -97,6 +100,12 @@ enum MailService {
     }
 
     static func open(_ account: MailAccount, password: String? = nil) async throws -> IMAPClient {
+        if let clientID = account.googleClientID {
+            let token = try await GoogleTokens.shared.accessToken(email: account.email, clientID: clientID)
+            let client = IMAPClient(host: account.host)
+            try await client.connect(email: account.email, accessToken: token)
+            return client
+        }
         guard let pw = password ?? Keychain.get(account.email) else {
             throw IMAPError.login("No password saved for \(account.email). Remove the account and add it again.")
         }

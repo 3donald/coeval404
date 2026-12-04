@@ -23,13 +23,20 @@ xcodebuild -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -configuration
 xcrun simctl boot "$SIM" || true
 xcrun simctl bootstatus "$SIM" -b
 xcrun simctl install "$SIM" build/sim/Build/Products/Debug-iphonesimulator/Clean3000Mail.app
-xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail -demo
-sleep 8
-xcrun simctl io "$SIM" screenshot dist/screenshot-demo.png
-xcrun simctl terminate "$SIM" com.donaldgjoka.clean3000mail || true
-xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail
-sleep 6
-xcrun simctl io "$SIM" screenshot dist/screenshot-empty.png
+shot() { # name, launch args...
+  local name=$1; shift
+  xcrun simctl terminate "$SIM" com.donaldgjoka.clean3000mail 2>/dev/null || true
+  xcrun simctl launch "$SIM" com.donaldgjoka.clean3000mail -demo "$@"
+  sleep 7
+  xcrun simctl io "$SIM" screenshot "dist/$name.png"
+}
+shot screenshot-attachments
+shot screenshot-storage -tab 1
+shot screenshot-videos -tab 1 -screen videos
+shot screenshot-duplicates -tab 1 -screen duplicates
+shot screenshot-shots -tab 1 -screen shots
+shot screenshot-guide -tab 1 -screen guide
+shot screenshot-accounts -tab 2
 
 # device build, unsigned (Sideloadly signs it with your Apple ID)
 xcodebuild -project Clean3000Mail.xcodeproj -scheme Clean3000Mail -configuration Release -sdk iphoneos \

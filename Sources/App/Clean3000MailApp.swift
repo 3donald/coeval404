@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct Clean3000MailApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var store = StorageModel()
 
     init() {
         let tab = UITabBarAppearance()
@@ -14,7 +15,7 @@ struct Clean3000MailApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(model)
+            RootView().environmentObject(model).environmentObject(store)
         }
     }
 }

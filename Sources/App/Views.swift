@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 enum Theme {
     static let bg = Color(hex: 0x0E0E0F)
@@ -55,14 +56,17 @@ struct PillButton: View {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @State private var tab = UserDefaults.standard.integer(forKey: "tab")
 
     var body: some View {
         ZStack {
-            TabView {
+            TabView(selection: $tab) {
                 AttachmentsView()
-                    .tabItem { Label("Attachments", systemImage: "paperclip") }
+                    .tabItem { Label("Attachments", systemImage: "paperclip") }.tag(0)
+                StorageView()
+                    .tabItem { Label("Storage", systemImage: "internaldrive") }.tag(1)
                 AccountsView()
-                    .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
+                    .tabItem { Label("Accounts", systemImage: "person.crop.circle") }.tag(2)
             }
             .tint(Theme.accent)
 
@@ -276,7 +280,7 @@ struct AttachmentsView: View {
             }
         }
         .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
-        .background(Theme.panel.ignoresSafeArea(edges: .bottom))
+        .background(Theme.panel.opacity(0.97).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
@@ -347,6 +351,11 @@ struct DetailView: View {
 
 struct AccountsView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.webAuthenticationSession) private var webAuth
+    @State private var gEmail = ""
+    @State private var clientID = ""
+    @State private var showHelp = false
+    @State private var showPassword = false
     @State private var email = ""
     @State private var password = ""
     @State private var host = ""
@@ -358,13 +367,13 @@ struct AccountsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Accounts").font(.system(size: 32, weight: .heavy))
-                    Text("Passwords stay in the iPhone Keychain").font(.system(size: 14)).foregroundColor(Theme.dim)
+                    Text("Sign-ins stay in the iPhone Keychain").font(.system(size: 14)).foregroundColor(Theme.dim)
                 }
                 .padding(.top, 14)
 
                 VStack(spacing: 0) {
                     if model.accounts.isEmpty {
-                        Text("No account yet. Add the ones you use in the Mail app.")
+                        Text("No account yet. Sign in with the Google accounts you use in the Mail app.")
                             .font(.system(size: 14)).foregroundColor(Theme.dim)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                     }
@@ -372,7 +381,7 @@ struct AccountsView: View {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.email).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                                Text(a.host == "imap.gmail.com" ? "Google · \(a.host)" : a.host)
+                                Text(a.usesGoogle ? "Signed in with Google" : "App Password · \(a.host)")
                                     .font(.system(size: 12)).foregroundColor(Theme.ok)
                             }
                             Spacer()
@@ -394,27 +403,8 @@ struct AccountsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Add account").font(.system(size: 16, weight: .bold))
-                    Text("For Google accounts (like coeval-magazine.com) use an App Password from myaccount.google.com/apppasswords. It needs 2-Step Verification on.")
-                        .font(.system(size: 13)).foregroundColor(Theme.dim)
-                    field("Email", text: $email, secure: false, keyboard: .emailAddress)
-                    field("App Password", text: $password, secure: true, keyboard: .default)
-                    field("IMAP server (leave empty: automatic)", text: $host, secure: false, keyboard: .URL)
-                    PillButton(title: "Add account", style: .primary) {
-                        let e = email, p = password, h = host
-                        Task {
-                            await model.addAccount(email: e, password: p, host: h)
-                            if model.accounts.contains(where: { $0.id == e.lowercased().trimmingCharacters(in: .whitespaces) }) {
-                                email = ""; password = ""; host = ""
-                            }
-                        }
-                    }
-                    .padding(.top, 6)
-                }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 18).fill(Theme.panel))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
+                googleCard
+                passwordCard
 
                 Text("Saved attachments are in the Files app: On My iPhone > Clean3000 Mail > Clean3000.")
                     .font(.system(size: 13)).foregroundColor(Theme.dim).padding(.top, 4)
@@ -422,6 +412,7 @@ struct AccountsView: View {
             .padding(.horizontal, 22).padding(.bottom, 30)
         }
         .background(Theme.bg.ignoresSafeArea())
+        .onAppear { if clientID.isEmpty { clientID = model.savedClientID(for: gEmail) } }
         .confirmationDialog("Empty the Trash of \(emptyTarget?.email ?? "")?", isPresented: Binding(get: { emptyTarget != nil }, set: { if !$0 { emptyTarget = nil } }),
                             titleVisibility: .visible, presenting: emptyTarget) { a in
             Button("Empty Trash", role: .destructive) { Task { await model.emptyTrash(a) } }
@@ -436,6 +427,86 @@ struct AccountsView: View {
         } message: { _ in
             Text("The mailbox stays as it is. Only the app forgets the account.")
         }
+    }
+
+    private var googleCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "g.circle.fill").font(.system(size: 20)).foregroundColor(Theme.accent)
+                Text("Sign in with Google").font(.system(size: 16, weight: .bold))
+            }
+            Text("You sign in on Google's own page. No password is typed or kept in this app.")
+                .font(.system(size: 13)).foregroundColor(Theme.dim)
+            field("Email (e.g. donald@conforma-magazine.com)", text: $gEmail, secure: false, keyboard: .emailAddress)
+                .onChange(of: gEmail) { _, new in
+                    let saved = model.savedClientID(for: new)
+                    if !saved.isEmpty { clientID = saved }
+                }
+            field("Google Client ID", text: $clientID, secure: false, keyboard: .URL)
+            PillButton(title: "Sign in with Google", style: .primary) {
+                let e = gEmail, c = clientID
+                Task {
+                    await model.addGoogleAccount(email: e, clientID: c) { url, scheme in
+                        try await webAuth.authenticate(using: url, callbackURLScheme: scheme, preferredBrowserSession: .ephemeral)
+                    }
+                    if model.accounts.contains(where: { $0.id == e.lowercased().trimmingCharacters(in: .whitespaces) }) { gEmail = "" }
+                }
+            }
+            .padding(.top, 6)
+            Button { withAnimation { showHelp.toggle() } } label: {
+                Text(showHelp ? "Hide Client ID steps" : "Where do I get the Client ID?")
+                    .font(.system(size: 13, weight: .medium)).foregroundColor(Theme.accent)
+            }
+            .buttonStyle(.plain).padding(.top, 4)
+            if showHelp {
+                Text("""
+                1. On a computer open console.cloud.google.com, signed in with the account of that domain, and create a project.
+                2. Google Auth Platform > Branding: app name Clean3000 Mail, Audience: Internal.
+                3. APIs and services > Library: enable Gmail API.
+                4. Clients > Create client > iOS. Bundle ID: com.donaldgjoka.clean3000mail
+                5. Copy the Client ID and paste it here. One Client ID per Google Workspace.
+                """)
+                .font(.system(size: 13)).foregroundColor(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
+    }
+
+    private var passwordCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation { showPassword.toggle() } } label: {
+                HStack {
+                    Text("Use an App Password instead").font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Image(systemName: showPassword ? "chevron.up" : "chevron.down").foregroundColor(Theme.dim)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showPassword {
+                Text("For other providers, or Google with an App Password from myaccount.google.com/apppasswords.")
+                    .font(.system(size: 13)).foregroundColor(Theme.dim)
+                field("Email", text: $email, secure: false, keyboard: .emailAddress)
+                field("App Password", text: $password, secure: true, keyboard: .default)
+                field("IMAP server (leave empty: automatic)", text: $host, secure: false, keyboard: .URL)
+                PillButton(title: "Add account") {
+                    let e = email, p = password, h = host
+                    Task {
+                        await model.addAccount(email: e, password: p, host: h)
+                        if model.accounts.contains(where: { $0.id == e.lowercased().trimmingCharacters(in: .whitespaces) }) {
+                            email = ""; password = ""; host = ""
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.line))
     }
 
     private func field(_ placeholder: String, text: Binding<String>, secure: Bool, keyboard: UIKeyboardType) -> some View {

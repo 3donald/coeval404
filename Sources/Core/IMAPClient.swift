@@ -143,9 +143,25 @@ actor IMAPClient {
         do {
             try await command("LOGIN \(Self.quote(email)) \(Self.quote(password))")
         } catch IMAPError.server(let text) {
-            let hint = isGmail ? " For Google accounts use an App Password, created at myaccount.google.com/apppasswords." : ""
+            let hint = isGmail ? " For Google accounts use Sign in with Google, or an App Password from myaccount.google.com/apppasswords." : ""
             throw IMAPError.login("Login refused for \(email).\(hint) (\(text))")
         }
+        try await loadCapabilities()
+    }
+
+    /// Google sign-in: SASL XOAUTH2 with the access token.
+    func connect(email: String, accessToken: String) async throws {
+        try await connection.open()
+        _ = try await connection.readResponse() // greeting
+        do {
+            try await command("AUTHENTICATE XOAUTH2 " + GoogleAuth.xoauth2(email: email, accessToken: accessToken), answerContinuation: true)
+        } catch IMAPError.server(let text) {
+            throw IMAPError.login("Google refused the mail login for \(email). Check that IMAP is on for this account and sign in again in Accounts. (\(text))")
+        }
+        try await loadCapabilities()
+    }
+
+    private func loadCapabilities() async throws {
         let caps = try await command("CAPABILITY")
         for line in caps {
             let words = String(decoding: line, as: UTF8.self).uppercased().split(separator: " ")
@@ -159,7 +175,7 @@ actor IMAPClient {
     }
 
     @discardableResult
-    func command(_ cmd: String) async throws -> [Data] {
+    func command(_ cmd: String, answerContinuation: Bool = false) async throws -> [Data] {
         counter += 1
         let tag = "C\(counter)"
         try await connection.send(tag + " " + cmd + "\r\n")
@@ -174,7 +190,10 @@ actor IMAPClient {
                 throw IMAPError.server(String(rest.drop { $0 != " " }).trimmingCharacters(in: .whitespaces))
             }
             if resp.first == UInt8(ascii: "+") {
-                throw IMAPError.server("The server asked for more data.")
+                // XOAUTH2 failures arrive as a "+" challenge; an empty line makes the server send the final NO.
+                guard answerContinuation else { throw IMAPError.server("The server asked for more data.") }
+                try await connection.send("\r\n")
+                continue
             }
             untagged.append(resp)
         }
