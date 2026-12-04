@@ -175,7 +175,7 @@ final class StorageModel: ObservableObject {
                                  duration: a.duration, favorite: a.isFavorite)
             if a.mediaType == .video {
                 r.videosTotal += item.size
-                if a.mediaSubtypes.contains(.videoScreenRecording) { r.recs.append(item) } else { r.videos.append(item) }
+                r.videos.append(item)
             } else if a.mediaType == .image {
                 r.photos += item.size
                 if a.mediaSubtypes.contains(.photoScreenshot) {
@@ -285,7 +285,6 @@ final class StorageModel: ObservableObject {
             MediaItem(id: "v\(i)", size: mb * 1_000_000, date: d(Double(i * 9 + 3)), duration: Double(mb) / 2.4, favorite: false, demoHue: Double(i) / 16)
         }
         screenshots = (0..<40).map { i in MediaItem(id: "s\(i)", size: 1_400_000 + i * 20_000, date: d(Double(i)), duration: 0, favorite: false, demoHue: 0.6) }
-        recordings = (0..<6).map { i in MediaItem(id: "r\(i)", size: 180_000_000 - i * 20_000_000, date: d(Double(i * 5)), duration: 60, favorite: false, demoHue: 0.75) }
         func g(_ id: String, _ n: Int, _ hue: Double, _ days: Double, burst: Bool) -> DupGroup {
             let items = (0..<n).map { k in MediaItem(id: "\(id)-\(k)", size: 9_500_000 - k * 200_000, date: d(days), duration: 0, favorite: false, demoHue: hue) }
             return DupGroup(id: id, date: d(days), isBurst: burst, keep: items[0], extras: Array(items.dropFirst()))

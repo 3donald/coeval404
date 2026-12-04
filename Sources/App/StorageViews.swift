@@ -127,7 +127,7 @@ struct StorageView: View {
                             row("square.on.square", "Duplicates and bursts", "\(store.dupCount) extra photos", store.dupBytes)
                         }
                         NavigationLink(value: "shots") {
-                            row("camera.viewfinder", "Screenshots and recordings", "\(store.screenshots.count + store.recordings.count) items", store.shotsBytes)
+                            row("camera.viewfinder", "Screenshots", "\(store.screenshots.count) screenshots", store.shotsBytes)
                         }
                         NavigationLink(value: "files") {
                             row("paperclip", "Clean3000 Mail files", "Saved attachments and temporary files", store.appBytes)
@@ -372,18 +372,10 @@ struct VideosView: View {
 
 struct ShotsView: View {
     @EnvironmentObject var store: StorageModel
-    @State private var recordings = false
     @State private var selected: Set<String> = []
 
     var body: some View {
-        MediaGridScreen(title: recordings ? "Screen recordings" : "Screenshots",
-                        items: recordings ? store.recordings : store.screenshots, showDuration: recordings, header: {
-            HStack(spacing: 8) {
-                Chip(title: "Screenshots \(store.screenshots.count)", on: !recordings) { recordings = false; selected = [] }
-                Chip(title: "Recordings \(store.recordings.count)", on: recordings) { recordings = true; selected = [] }
-            }
-            .padding(.bottom, 4)
-        }, selected: $selected)
+        MediaGridScreen(title: "Screenshots", items: store.screenshots, showDuration: false, header: { EmptyView() }, selected: $selected)
     }
 }
 
