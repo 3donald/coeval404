@@ -526,7 +526,16 @@ struct AppFilesView: View {
 // MARK: Guided cleanup
 
 struct GuideView: View {
+    @EnvironmentObject var model: AppModel
     @AppStorage("guide.done") private var doneRaw = ""
+
+    /// Opens Chrome (googlechrome:// needs no permission to open). If Chrome is missing, says so.
+    private func openChrome() {
+        guard let url = URL(string: "googlechrome://") else { return }
+        UIApplication.shared.open(url) { ok in
+            if !ok { model.show("Chrome is not installed on this iPhone.", error: true) }
+        }
+    }
 
     private let steps: [(String, String, String)] = [
         ("trash", "Empty Recently Deleted", "Photos > Albums > Recently Deleted > Select > Delete All. Space from deleted videos and photos comes back only after this."),
@@ -547,27 +556,33 @@ struct GuideView: View {
                     .font(.system(size: 14)).foregroundColor(Theme.dim)
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                     let on = done.contains("\(i)")
-                    Button {
-                        var d = done
-                        if on { d.remove("\(i)") } else { d.insert("\(i)") }
-                        doneRaw = d.sorted().joined(separator: ",")
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: s.0).font(.system(size: 17)).frame(width: 40, height: 40)
-                                .background(RoundedRectangle(cornerRadius: 11).fill(Theme.button))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(s.1).font(.system(size: 15, weight: .semibold)).strikethrough(on, color: Theme.dim)
-                                Text(s.2).font(.system(size: 13)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button {
+                            var d = done
+                            if on { d.remove("\(i)") } else { d.insert("\(i)") }
+                            doneRaw = d.sorted().joined(separator: ",")
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: s.0).font(.system(size: 17)).frame(width: 40, height: 40)
+                                    .background(RoundedRectangle(cornerRadius: 11).fill(Theme.button))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(s.1).font(.system(size: 15, weight: .semibold)).strikethrough(on, color: Theme.dim)
+                                    Text(s.2).font(.system(size: 13)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 4)
+                                CheckDot(on: on).padding(.top, 9)
                             }
-                            Spacer(minLength: 4)
-                            CheckDot(on: on).padding(.top, 9)
+                            .contentShape(Rectangle())
                         }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.panel))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        if s.1 == "Chrome cache" {
+                            PillButton(title: "Open Chrome", style: .primary) { openChrome() }
+                                .padding(.leading, 52)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Theme.panel))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
                 }
                 PillButton(title: "Open Settings") {
                     let fallback = URL(string: UIApplication.openSettingsURLString)!
