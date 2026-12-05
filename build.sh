@@ -40,6 +40,8 @@ shot screenshot-videos -tab 1 -screen videos
 shot screenshot-duplicates -tab 1 -screen duplicates
 shot screenshot-shots -tab 1 -screen shots
 shot screenshot-guide -tab 1 -screen guide
+shot screenshot-folders -tab 1 -screen folders
+shot screenshot-folder-files -tab 1 -screen folder:chrome
 shot screenshot-accounts -tab 2
 
 # device build, unsigned (Sideloadly signs it with your Apple ID)

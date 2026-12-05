@@ -78,7 +78,11 @@ func durationText(_ s: Double) -> String {
 struct StorageView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: StorageModel
-    @State private var path: [String] = UserDefaults.standard.string(forKey: "screen").map { [$0] } ?? []
+    @EnvironmentObject var folders: FolderStore
+    @State private var path: [String] = {
+        guard let s = UserDefaults.standard.string(forKey: "screen") else { return [] }
+        return s.hasPrefix("folder:") ? ["folders", s] : [s]
+    }()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -129,11 +133,14 @@ struct StorageView: View {
                         NavigationLink(value: "shots") {
                             row("camera.viewfinder", "Screenshots", "\(store.screenshots.count) screenshots", store.shotsBytes)
                         }
+                        NavigationLink(value: "folders") {
+                            row("folder", "App folders", "Chrome downloads and other app files", folders.folders.reduce(0) { $0 + $1.bytes }, trailing: nil)
+                        }
                         NavigationLink(value: "files") {
                             row("paperclip", "Clean3000 Mail files", "Saved attachments and temporary files", store.appBytes)
                         }
                         NavigationLink(value: "guide") {
-                            row("checklist", "Guided cleanup", "Messages, WhatsApp, Safari, unused apps", nil, trailing: "6 steps")
+                            row("checklist", "Guided cleanup", "Messages, WhatsApp, Chrome, Safari, apps", nil, trailing: "7 steps")
                         }
                     }
                     .padding(.horizontal, 16)
@@ -170,6 +177,8 @@ struct StorageView: View {
                 case "duplicates": DuplicatesView()
                 case "shots": ShotsView()
                 case "files": AppFilesView()
+                case "folders": AppFoldersView()
+                case let f where f.hasPrefix("folder:"): FolderFilesView(folderID: String(f.dropFirst(7)))
                 default: GuideView()
                 }
             }
@@ -231,13 +240,13 @@ struct StorageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                     .lineLimit(1).minimumScaleFactor(0.85)
-                Text(store.scanned || bytes == nil || title.hasPrefix("Clean3000") ? sub : "Scan first")
+                Text(store.scanned || bytes == nil || title.hasPrefix("Clean3000") || title == "App folders" ? sub : "Scan first")
                     .font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 6)
             if let trailing {
                 Text(trailing).font(.system(size: 14, weight: .bold)).foregroundColor(Theme.dim)
-            } else if let bytes, store.scanned || title.hasPrefix("Clean3000") {
+            } else if let bytes, store.scanned || title.hasPrefix("Clean3000") || title == "App folders" {
                 Text(formatSize(bytes)).font(.system(size: 15, weight: .bold)).monospacedDigit()
                     .foregroundColor(accent ? Theme.accent : Theme.text)
             }
@@ -524,6 +533,7 @@ struct GuideView: View {
         ("message", "Large attachments in Messages", "Settings > General > iPhone Storage > Messages > Review Large Attachments. Swipe left to delete."),
         ("clock.arrow.circlepath", "Keep messages for 1 year", "Settings > Apps > Messages > Keep Messages > 1 Year. Older conversations and their media go away."),
         ("bubble.left.and.bubble.right", "WhatsApp media", "WhatsApp > Settings > Storage and Data > Manage Storage. Start with Larger than 5 MB and Forwarded many times."),
+        ("globe", "Chrome cache", "Chrome > ··· > Settings > Privacy and security > Delete browsing data. Time range: All time. Tick only Cached images and files, then Delete data. Often frees several GB."),
         ("safari", "Safari data", "Settings > Apps > Safari > Clear History and Website Data. Logs you out of websites."),
         ("arrow.down.app", "Offload unused apps", "Settings > General > iPhone Storage > Offload Unused Apps. Apps are removed, documents and data stay."),
     ]

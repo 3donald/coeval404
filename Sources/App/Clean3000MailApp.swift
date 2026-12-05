@@ -4,6 +4,7 @@ import SwiftUI
 struct Clean3000MailApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var store = StorageModel()
+    @StateObject private var folders = FolderStore()
 
     init() {
         let tab = UITabBarAppearance()
@@ -15,7 +16,7 @@ struct Clean3000MailApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(model).environmentObject(store)
+            RootView().environmentObject(model).environmentObject(store).environmentObject(folders)
         }
     }
 }
