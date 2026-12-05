@@ -1,0 +1,171 @@
+[32m==>[0m [1mDownloading bottle manifests[0m
+✔︎ Bottle Manifest xcodegen (2.49.0)
+[32m==>[0m [1mFetching downloads for: [32mxcodegen[39m[0m
+✔︎ Bottle xcodegen (2.49.0)
+[34m==>[0m [1mPouring xcodegen--2.49.0.arm64_sequoia.bottle.tar.gz[0m
+🍺  /opt/homebrew/Cellar/xcodegen/2.49.0: 38 files, 9.8MB
+⚙️  Generating plists...
+⚙️  Generating project...
+⚙️  Writing project...
+Created project at /Users/runner/work/coeval404/coeval404/CoevalWorld.xcodeproj
+ 75M	web
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS, id:dvtdevice-DVTiPhonePlaceholder-iphoneos:placeholder, name:Any iOS Device }
+{ platform:macOS, arch:arm64, variant:Designed for [iPad,iPhone], id:6d7e1974399f272ffb5af2444b2bf70e765f27f3, name:My Mac }
+{ platform:iOS Simulator, id:dvtdevice-DVTiOSDeviceSimulatorPlaceholder-iphonesimulator:placeholder, name:Any iOS Simulator Device }
+AppIcon60x60@2x.png
+AppIcon76x76@2x~ipad.png
+Assets.car
+CoevalWorld
+Info.plist
+PkgInfo
+web
+total 121000
+drwxr-xr-x   4 runner  staff       128 Dec  5 12:22 .
+drwxr-xr-x  14 runner  staff       448 Dec  5 12:21 ..
+-rw-r--r--   1 runner  staff      1015 Dec  5 12:22 build-log.txt
+-rw-r--r--   1 runner  staff  61314076 Dec  5 12:22 COEVAL-World.ipa
+Simulator: 3E44926A-DE61-4F89-B5C6-C88573CF235E
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:3E44926A-DE61-4F89-B5C6-C88573CF235E, OS:26.2, name:iPhone 17 Pro Max }
+{ platform:iOS Simulator, arch:x86_64, id:3E44926A-DE61-4F89-B5C6-C88573CF235E, OS:26.2, name:iPhone 17 Pro Max }
+/* com.apple.actool.notices */
+/Users/runner/work/coeval404/coeval404/Resources/Assets.xcassets: warning: Could not get trait set for device iPhone18,2 with version 26.2
+/* com.apple.actool.compilation-results */
+/Users/runner/work/coeval404/coeval404/build/sim/Build/Intermediates.noindex/CoevalWorld.build/Debug-iphonesimulator/CoevalWorld.build/assetcatalog_generated_info.plist_thinned
+/Users/runner/work/coeval404/coeval404/build/sim/Build/Intermediates.noindex/CoevalWorld.build/Debug-iphonesimulator/CoevalWorld.build/assetcatalog_output/thinned/AppIcon60x60@2x.png
+/Users/runner/work/coeval404/coeval404/build/sim/Build/Intermediates.noindex/CoevalWorld.build/Debug-iphonesimulator/CoevalWorld.build/assetcatalog_output/thinned/AppIcon76x76@2x~ipad.png
+/Users/runner/work/coeval404/coeval404/build/sim/Build/Intermediates.noindex/CoevalWorld.build/Debug-iphonesimulator/CoevalWorld.build/assetcatalog_output/thinned/Assets.car
+
+Monitoring boot status for iPhone 17 Pro Max (3E44926A-DE61-4F89-B5C6-C88573CF235E).
+Device already booted, nothing to do.
+
+com.donaldgjoka.coevalworld: 5747
+Detected file type 'PNG' from extension
+Wrote screenshot to: dist/screenshot-60.png
+Detected file type 'PNG' from extension
+Wrote screenshot to: dist/screenshot-150.png
+Detected file type 'PNG' from extension
+Wrote screenshot to: dist/screenshot-240.png
+== page log
+200 /index.html 1335940
+200 /vendor/three/build/three.module.js 1272972
+200 /vendor/three/examples/jsm/loaders/GLTFLoader.js 108522
+200 /vendor/three/examples/jsm/loaders/DRACOLoader.js 13628
+200 /vendor/three/examples/jsm/utils/SkeletonUtils.js 8007
+200 /vendor/three/examples/jsm/utils/BufferGeometryUtils.js 31906
+200 /vendor/three/examples/jsm/libs/meshopt_decoder.module.js 24850
+200 /vendor/three-mesh-bvh/index.module.js 185552
+200 /assets/tokyo-cover-i4-01.jpg 89589
+200 /img/tk-map.jpg 153690
+200 /assets/mick.glb 803524
+200 /assets/valerie3.glb 479348
+200 /assets/ped-satin.glb 1107728
+200 /assets/ped-tailor.glb 623040
+200 /assets/ped-leather-v3.glb 731180
+200 /assets/ped-pleats-v3.glb 1023268
+200 /assets/car-sedan.glb 107292
+200 /assets/car-ferrari.glb 370696
+200 /assets/car-viper.glb 737876
+200 /assets/ped_guard.glb 1542416
+200 /assets/guy3.glb 202404
+200 /assets/ped-max2.glb 661328
+200 /assets/billboard_-_lowpoly.glb 232704
+importmap support: true, secure: true, origin: cw://world
+webgl2: true, webgl: false
+200 /vendor/three/build/three.module.js 1272972
+import ok: ./vendor/three/build/three.module.js 416
+import ok: ./vendor/three/examples/jsm/libs/meshopt_decoder.module.js 1
+bare import ok: three
+bare import ok: three/addons/loaders/GLTFLoader.js
+bare import ok: three/addons/loaders/DRACOLoader.js
+bare import ok: three/addons/utils/BufferGeometryUtils.js
+bare import ok: three/addons/utils/SkeletonUtils.js
+bare import ok: three-mesh-bvh
+fetch three: 200 text/javascript; charset=utf-8
+200 /assets/tokyo-tex-clean-asphalt-diff.jpg 147391
+200 /assets/tokyo-tex-brick-wall-10-diff.jpg 182750
+200 /assets/tokyo-tex-concrete-wall-008-diff.jpg 126604
+200 /assets/tokyo-tex-concrete-tile-facade-diff.jpg 131082
+200 /assets/tokyo-tex-precast-concrete-wall-diff.jpg 194978
+200 /assets/tokyo-tex-square-concrete-pavers-diff.jpg 184547
+200 /assets/tokyo-ad-i4-carhartt-wip.jpg 119073
+200 /assets/tokyo-ad-i4-the-north-face.jpg 96422
+200 /assets/tokyo-ad-i4-boloria-1.jpg 58375
+200 /assets/tokyo-ad-i4-ugg-willy-chavarria.jpg 149880
+200 /assets/tokyo-ad-i3-jean-paul-gaultier.jpg 55105
+200 /assets/tokyo-ad-i4-fondazione-prada.jpg 81988
+200 /assets/tokyo-ad-i3-oakley.jpg 97829
+200 /assets/tokyo-ad-i4-giuseppe-zanotti.jpg 83254
+200 /assets/tokyo-ad-i3-stone-island.jpg 87513
+200 /assets/tokyo-ad-i4-boloria-2.jpg 53796
+200 /assets/tokyo-ad-i3-aeyde.jpg 99824
+200 /assets/tokyo-ad-i3-carhartt-wip.jpg 171872
+200 /assets/tokyo-ad-i3-the-north-face.jpg 102374
+200 /assets/tokyo-ad-i4-boloria-3.jpg 55664
+200 /assets/tokyo-ad-i3-giuseppe-zanotti.jpg 124865
+200 /assets/tokyo-ad-i3-paloceras.jpg 65940
+200 /assets/tokyo-ad-i4-boloria-4.jpg 63549
+200 /assets/tokyo-ad-i3-alainpaul.jpg 86127
+200 /assets/tokyo-ad-i3-boloria-1.jpg 55188
+200 /assets/tokyo-ad-i3-boloria-2.jpg 66396
+200 /assets/tokyo-ad-i3-boloria-3.jpg 64219
+200 /assets/tokyo-ad-i3-boloria-4.jpg 60052
+200 /assets/tokyo-cover-i4-01.jpg 89589
+200 /assets/tokyo-cover-i4-02.jpg 91330
+200 /assets/tokyo-cover-i4-03.jpg 99361
+200 /assets/tokyo-cover-i4-04.jpg 59210
+200 /assets/tokyo-cover-i4-05.jpg 143303
+200 /assets/tokyo-cover-i4-06.jpg 188570
+200 /assets/tokyo-cover-i4-07.jpg 102576
+200 /assets/tokyo-cover-i4-08.jpg 91532
+200 /assets/tokyo-cover-i4-09.jpg 78265
+200 /assets/tokyo-cover-i4-10.jpg 144011
+200 /assets/cover-back.jpg 62257
+200 /assets/coeval-logo-black.png 21098
+200 /assets/ped-messenger.glb 385444
+200 /vendor/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js 58456
+200 /vendor/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm 192420
+menu ready
+206 /assets/coeval-fm-jazz.mp3 2
+206 /assets/coeval-fm-voice-tokyo.mp3 2
+206 /assets/coeval-fm-voice-tokyo.mp3 8
+206 /assets/coeval-fm-jazz.mp3 8
+206 /assets/coeval-fm-jazz.mp3 65536
+206 /assets/coeval-fm-voice-tokyo.mp3 65536
+206 /assets/coeval-fm-jazz.mp3 10
+206 /assets/coeval-fm-voice-tokyo.mp3 10
+200 /assets/ped-editor.glb 330320
+206 /assets/coeval-fm-jazz.mp3 10
+206 /assets/coeval-fm-voice-tokyo.mp3 10
+206 /assets/coeval-fm-jazz.mp3 10
+206 /assets/coeval-fm-voice-tokyo.mp3 10
+200 /assets/ped-skater.glb 386500
+entered the city
+200 /assets/ped-gentleman.glb 500060
+200 /assets/ped-runner.glb 300472
+200 /assets/ped-producer.glb 286100
+200 /assets/ped-couture2.glb 446444
+200 /assets/gta-cop-Walking.glb 857416
+200 /assets/giovanna3.glb 2186500
+200 /assets/cinema-poster.jpg 204061
+200 /assets/cinema.glb 593668
+200 /assets/coeval-logo-white.png 20654
+200 /assets/eye.glb 483960
+200 /assets/car-tokyo-taxi.glb 578544
+200 /assets/car-tokyo-bus.glb 96028
+200 /assets/airplane.glb 1269240
+200 /assets/private_jet_black_clean.glb 2484684
+200 /assets/car-mustang.glb 1074724
+200 /assets/car-dodge-lite.glb 1264828
+200 /assets/car-mercedes-lite.glb 1631336
+200 /assets/car-porsche911-lite.glb 1746100
+200 /assets/car-subaru-lite.glb 1329788
+total 141680
+drwxr-xr-x   7 runner  staff       224 Dec  5 12:40 .
+drwxr-xr-x  14 runner  staff       448 Dec  5 12:21 ..
+-rw-r--r--   1 runner  staff      7779 Dec  5 12:40 build-log.txt
+-rw-r--r--   1 runner  staff  61314076 Dec  5 12:22 COEVAL-World.ipa
+-rw-r--r--@  1 runner  staff   3544291 Dec  5 12:37 screenshot-150.png
+-rw-r--r--@  1 runner  staff   3574937 Dec  5 12:40 screenshot-240.png
+-rw-r--r--@  1 runner  staff   3459833 Dec  5 12:34 screenshot-60.png
