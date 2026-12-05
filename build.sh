@@ -36,7 +36,7 @@ xcrun simctl install "$SIM" build/sim/Build/Products/Debug-iphonesimulator/Coeva
 ID=com.donaldgjoka.coevalworld
 xcrun simctl launch "$SIM" $ID -autoenter
 prev=0
-for t in 20 60 120 200; do
+for t in 60 150 240; do
   sleep $((t - prev)); prev=$t
   xcrun simctl io "$SIM" screenshot "dist/screenshot-$t.png"
   xcrun simctl spawn "$SIM" launchctl list | grep -q coevalworld || echo "!! at ${t}s the app is not running"

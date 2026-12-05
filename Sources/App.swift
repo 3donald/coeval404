@@ -29,6 +29,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
     private let root: URL
     private var stopped = Set<ObjectIdentifier>()
+    var onRequest: ((String) -> Void)?
 
     init(root: URL) { self.root = root.standardizedFileURL }
 
@@ -62,6 +63,7 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
               let size = (attrs[.size] as? NSNumber)?.intValue else {
             let r = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1",
                                     headerFields: ["Content-Type": "text/plain", "Content-Length": "0"])!
+            onRequest?("404 \(path)")
             task.didReceive(r); task.didReceive(Data()); task.didFinish()
             return
         }
@@ -96,6 +98,7 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         let length = size == 0 ? 0 : end - start + 1
         headers["Content-Length"] = String(length)
 
+        onRequest?("\(status) \(path) \(length)")
         let id = ObjectIdentifier(task)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var data = Data()
@@ -152,7 +155,7 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         // Page errors go to a small log file (used to check the build; nothing leaves the phone)
         let probe = """
-        window.addEventListener('error', function (e) { try { webkit.messageHandlers.log.postMessage('error: ' + (e.message || '') + ' ' + (e.filename || (e.target && (e.target.src || e.target.href)) || '') + ':' + (e.lineno || '')); } catch (x) {} }, true);
+        window.addEventListener('error', function (e) { try { webkit.messageHandlers.log.postMessage('error: ' + (e.message || '') + ' ' + (e.filename || (e.target && (e.target.src || e.target.href)) || '') + ':' + (e.lineno || '') + ' ' + (e.target && e.target.outerHTML ? e.target.outerHTML.slice(0, 160) : '')); } catch (x) {} }, true);
         window.addEventListener('unhandledrejection', function (e) { try { webkit.messageHandlers.log.postMessage('rejection: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); } catch (x) {} });
         """
         cfg.userContentController.addUserScript(WKUserScript(source: probe, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -160,6 +163,21 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
         // Build check only: `-autoenter` walks into the city by itself so a screenshot can be taken
         if CommandLine.arguments.contains("-autoenter") {
+            handler.onRequest = { [weak self] line in self?.note(line) }
+            let diag = """
+            (function () { var L = function (m) { try { webkit.messageHandlers.log.postMessage(m); } catch (x) {} };
+              L('importmap support: ' + (window.HTMLScriptElement && HTMLScriptElement.supports ? HTMLScriptElement.supports('importmap') : 'unknown') + ', secure: ' + window.isSecureContext + ', origin: ' + location.origin);
+              try { var c = document.createElement('canvas'); L('webgl2: ' + !!c.getContext('webgl2') + ', webgl: ' + !!c.getContext('webgl')); } catch (e) { L('webgl check failed: ' + e); }
+              fetch('./vendor/three/build/three.module.js').then(function (r) { L('fetch three: ' + r.status + ' ' + r.headers.get('content-type')); }).catch(function (e) { L('fetch three failed: ' + e); });
+              ['./vendor/three/build/three.module.js', './vendor/three/examples/jsm/libs/meshopt_decoder.module.js'].forEach(function (u) {
+                import(new URL(u, location.href).href).then(function (m) { L('import ok: ' + u + ' ' + Object.keys(m).length); }).catch(function (e) { L('import failed: ' + u + ' ' + e); }); });
+              ['three', 'three/addons/loaders/GLTFLoader.js', 'three/addons/loaders/DRACOLoader.js', 'three/addons/utils/BufferGeometryUtils.js', 'three/addons/utils/SkeletonUtils.js', 'three-mesh-bvh'].forEach(function (u) {
+                var s = document.createElement('script'); s.type = 'module';
+                s.textContent = "import('" + u + "').then(function (m) { webkit.messageHandlers.log.postMessage('bare import ok: " + u + "'); }).catch(function (e) { webkit.messageHandlers.log.postMessage('bare import failed: " + u + " ' + e); });";
+                document.head.appendChild(s); });
+            })();
+            """
+            cfg.userContentController.addUserScript(WKUserScript(source: diag, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
             let auto = """
             (function () { var n = 0; var t = setInterval(function () {
               var p = document.getElementById('pick'), b = document.getElementById('enter'), ti = document.getElementById('title');
@@ -187,8 +205,10 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
         webView.load(URLRequest(url: home))
     }
 
-    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        let line = "\(message.body)\n"
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) { note("\(message.body)") }
+
+    private func note(_ text: String) {
+        let line = text + "\n"
         NSLog("COEVALWORLD %@", line)
         if let h = try? FileHandle(forWritingTo: logURL) {
             _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close()
