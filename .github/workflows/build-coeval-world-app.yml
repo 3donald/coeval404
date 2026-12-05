@@ -1,0 +1,26 @@
+name: Build COEVAL World app
+on:
+  push:
+    branches: [coeval-world-app]
+    paths-ignore: ['release/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check
+        run: ./build.sh
+      - name: Save app in branch
+        if: always()
+        run: |
+          mkdir -p release
+          cp dist/* release/ || true
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add release
+          git commit -m "COEVAL World app built [skip ci]" || exit 0
+          git push
