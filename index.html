@@ -82,6 +82,7 @@
   footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: rgba(23,23,26,.96);
     backdrop-filter: blur(14px); border-top: 1px solid var(--line); padding: 12px 24px; display: flex;
     align-items: center; gap: 12px; }
+  footer[hidden] { display: none; }
   footer .info { font-weight: 600; font-variant-numeric: tabular-nums; }
   footer .acts { margin-left: auto; display: flex; gap: 10px; }
   #busy { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: center;
@@ -101,6 +102,30 @@
   .toast { background: #222226; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 12px;
     padding: 10px 14px; max-width: 420px; font-size: 13px; white-space: pre-line; }
   .toast.bad { border-left-color: var(--danger); }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .gauge { height: 8px; background: #26262b; border-radius: 99px; overflow: hidden; }
+  .gauge i { display: block; height: 100%; background: var(--text); }
+  .stat .lbl2 { color: var(--dim); font-size: 12px; margin-top: 8px; }
+  .li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .li:first-of-type { border-top: 0; }
+  .li .grow { flex: 1; min-width: 0; }
+  .li .n { font-weight: 600; }
+  .li .s { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .li .num { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+  .pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; text-transform: uppercase;
+    letter-spacing: .05em; margin-left: 6px; vertical-align: 1px; }
+  .p-heavy { background: rgba(255,77,61,.15); color: #ff8a7d; }
+  .p-sys { background: #26262b; color: var(--dim); }
+  .tg { width: 38px; height: 22px; border-radius: 99px; background: #3a3a40; position: relative; flex: none;
+    border: 0; padding: 0; cursor: pointer; }
+  .tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; transition: left .15s; }
+  .tg.on { background: var(--accent); }
+  .tg.on::after { left: 19px; background: #111; }
+  .chk { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+  .chk:first-of-type { border-top: 0; }
+  .chk .help { font-size: 12px; }
 </style>
 </head>
 <body>
@@ -109,6 +134,7 @@
   <div class="logo">Clean<span>3000</span></div>
   <nav>
     <button data-tab="mac" class="on">Mac</button>
+    <button data-tab="speed">Speed</button>
     <button data-tab="iphone">iPhone</button>
     <button data-tab="mail">Mail</button>
   </nav>
@@ -131,6 +157,7 @@
       </select>
       <button id="mac-big">Find large files</button>
       <button id="mac-nm">Find node_modules</button>
+      <button id="mac-dups">Find duplicates</button>
     </div>
     <div id="fda" class="alert" hidden>
       Some folders are locked by macOS (Trash, iPhone backups). To see them: System Preferences &gt; Security &amp; Privacy &gt;
@@ -146,6 +173,42 @@
       </div>
     </div>
     <div id="mac-groups"><div class="card"><div class="empty">Press Scan Mac to see what takes space.</div></div></div>
+  </section>
+
+  <!-- SPEED -->
+  <section class="tab" id="tab-speed">
+    <div class="toolbar"><button class="primary" id="sp-refresh">Refresh</button><span class="help">Updated every 5 seconds while this tab is open</span></div>
+    <div id="sp-tips"></div>
+    <div class="grid4">
+      <div class="stat"><div class="lbl">Memory pressure</div><b id="sp-mem">-</b><div class="gauge"><i id="sp-mem-g" style="width:0"></i></div><div class="lbl2" id="sp-mem-sub"></div></div>
+      <div class="stat"><div class="lbl">Swap</div><b id="sp-swap">-</b><div class="gauge"><i id="sp-swap-g" style="width:0"></i></div><div class="lbl2"><span id="sp-up"></span> · <a href="#" id="sp-restart">Restart</a></div></div>
+      <div class="stat"><div class="lbl">Heat</div><b id="sp-heat">-</b><div class="gauge"><i id="sp-heat-g" style="width:0"></i></div><div class="lbl2" id="sp-heat-sub"></div></div>
+      <div class="stat"><div class="lbl">Battery</div><b id="sp-bat">-</b><div class="gauge"><i id="sp-bat-g" style="width:0"></i></div><div class="lbl2" id="sp-bat-sub"></div></div>
+    </div>
+    <div class="two">
+      <div class="card"><div class="ghead"><h2>Heavy apps now</h2><span class="total">by memory</span></div>
+        <div class="note">Quit what you are not using. Each app asks to save open work first.</div><div id="sp-apps"></div></div>
+      <div class="card"><div class="ghead"><h2>Starts with your Mac</h2><span class="total" id="sp-start-n"></span></div>
+        <div class="note">Turn off what you do not need running in the background. Items marked ADMIN ask for your password.</div><div id="sp-start"><div class="empty">Loading...</div></div></div>
+    </div>
+    <div class="two">
+      <div class="card"><h2>Lighter visuals</h2>
+        <div class="note">The 2013 graphics chip works hard on Big Sur's transparency. Turning these on makes windows and menus snappier.</div>
+        <div class="li"><div class="grow"><div class="n">Reduce transparency</div><div class="s">Solid menus, sidebar and Dock</div></div><button class="tg" data-vis="transparency"></button></div>
+        <div class="li"><div class="grow"><div class="n">Reduce motion</div><div class="s">Fades instead of zoom and slide</div></div><button class="tg" data-vis="motion"></button></div>
+        <div class="li"><div class="grow"><div class="n">Faster Dock</div><div class="s" id="sp-dock-sub">No delay when the Dock shows, no bouncing icons</div></div><button class="tg" data-vis="dock"></button></div>
+      </div>
+      <div class="card"><h2>Spotlight</h2>
+        <div class="note">Folders that change often keep Spotlight busy. Excluded folders still open normally in Finder; only Spotlight search skips them. Each change asks for your password.</div>
+        <div id="sp-spot"><div class="empty">Loading...</div></div>
+        <div class="toolbar" style="margin:10px 0 0"><button class="small" id="sp-spot-add">+ Exclude a folder</button></div>
+      </div>
+    </div>
+    <div class="card"><div class="ghead"><h2>Maintenance</h2><span class="total">asks for your Mac password once</span></div>
+      <div class="note">Pick the tasks and press Run. Each one is standard macOS housekeeping.</div>
+      <div class="two" style="gap:0 30px" id="sp-maint"></div>
+      <div class="toolbar" style="margin:14px 0 0"><button class="primary" id="sp-run">Run</button><span class="help" id="sp-last"></span></div>
+    </div>
   </section>
 
   <!-- IPHONE -->
@@ -222,7 +285,8 @@
   "use strict";
   var TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
   var tab = "mac";
-  var sel = { mac: new Map(), iphone: new Map(), mail: new Map() };
+  var sel = { mac: new Map(), speed: new Map(), iphone: new Map(), mail: new Map() };
+  var speedTimer = null;
   var macGroups = [];       // scan groups
   var extraGroups = {};     // big, nm
   var photos = null;        // iPhone photo group
@@ -301,6 +365,8 @@
       document.querySelectorAll("nav button").forEach(function (x) { x.classList.toggle("on", x === b); });
       document.querySelectorAll(".tab").forEach(function (s) { s.classList.toggle("on", s.id === "tab-" + tab); });
       if (tab === "mail") loadAccounts();
+      if (speedTimer) { clearInterval(speedTimer); speedTimer = null; }
+      if (tab === "speed") openSpeed();
       renderFooter();
     });
   });
@@ -312,6 +378,8 @@
     var acts = $("#sel-acts");
     acts.textContent = "";
     var none = !m.size;
+    document.querySelector("footer").hidden = tab === "speed";
+    if (tab === "speed") return;
     if (tab === "mac") {
       acts.append(el("button", { class: "danger", disabled: none, onclick: macClean, text: "Clean selected" }));
     } else if (tab === "iphone") {
@@ -373,6 +441,7 @@
     var list = [];
     if (extraGroups.big) list.push(extraGroups.big);
     if (extraGroups.nm) list.push(extraGroups.nm);
+    if (extraGroups.dups) list.push(extraGroups.dups);
     list = list.concat(macGroups);
     if (!list.length) { box.append(el("div", { class: "card" }, el("div", { class: "empty", text: "Press Scan Mac to see what takes space." }))); return; }
     list.forEach(function (g) { box.append(renderGroup(g, "mac")); });
@@ -431,6 +500,15 @@
       });
     });
   });
+  $("#mac-dups").addEventListener("click", function () {
+    run("Looking for duplicate files over 5 MB. Files are compared byte by byte, this can take a few minutes...", function () {
+      return api("mac_dups", { min_mb: 5 }).then(function (r) {
+        extraGroups.dups = r.group; renderMac();
+        if (!r.group.items.length) toast("No duplicate files over 5 MB.");
+        else toast(r.group.items.length + " extra copies · " + fmt(r.total) + " can be freed.");
+      });
+    });
+  });
   function macClean() {
     var ids = Array.from(sel.mac.keys()), total = 0, caution = 0;
     sel.mac.forEach(function (v) { total += v.size; if (v.risk === "caution") caution++; });
@@ -441,7 +519,7 @@
       return api("mac_delete", { ids: ids }).then(function (r) {
         var done = new Set(r.done);
         done.forEach(function (id) { sel.mac.delete(id); });
-        macGroups.concat([extraGroups.big, extraGroups.nm]).forEach(function (g) {
+        macGroups.concat([extraGroups.big, extraGroups.nm, extraGroups.dups]).forEach(function (g) {
           if (g) g.items = g.items.filter(function (it) { return !done.has(it.id); });
         });
         setDisk(r.disk); renderMac(); renderFooter();
@@ -451,6 +529,175 @@
       });
     });
     });
+  }
+
+
+  /* ---------------- SPEED */
+  function gb(b) { return (b / 1073741824).toFixed(1) + " GB"; }
+  function days(sec) {
+    if (sec == null) return "";
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600);
+    return "Uptime " + (d ? d + (d === 1 ? " day" : " days") : h + (h === 1 ? " hour" : " hours"));
+  }
+  function setGauge(id, pct, color) {
+    var g = $(id); g.style.width = Math.max(2, Math.min(100, pct)) + "%"; g.style.background = color || "var(--text)";
+  }
+  function loadStatus() {
+    return api("speed_status").then(function (r) {
+      setDisk(r.disk);
+      var tips = $("#sp-tips"); tips.textContent = "";
+      if (r.tips.length) tips.append(el("div", { class: "alert", style: "white-space:pre-line", text: r.tips.join("\n") }));
+      var hi = r.level >= 4 || r.pressure >= 80, mid = r.level === 2 || r.pressure >= 65;
+      var col = hi ? "var(--danger)" : (mid ? "var(--warn)" : "var(--ok)");
+      $("#sp-mem").textContent = (hi ? "High" : (mid ? "Medium" : "Normal")) + " · " + r.pressure + "%";
+      $("#sp-mem").style.color = col;
+      setGauge("#sp-mem-g", r.pressure, col);
+      $("#sp-mem-sub").textContent = gb(r.used) + " of " + gb(r.total) + " used · compressed " + gb(r.compressed);
+      $("#sp-swap").textContent = gb(r.swap_used);
+      setGauge("#sp-swap-g", r.swap_total ? 100 * r.swap_used / Math.max(r.swap_total, 4294967296) : 0,
+        r.swap_used > 2147483648 ? "var(--warn)" : "var(--text)");
+      $("#sp-up").textContent = days(r.uptime);
+      var hot = r.speed_limit < 100 || r.kernel_cpu > 60;
+      $("#sp-heat").textContent = hot ? "Throttling" : "Normal";
+      $("#sp-heat").style.color = hot ? "var(--warn)" : "var(--ok)";
+      setGauge("#sp-heat-g", hot ? 100 - r.speed_limit + 40 : Math.min(60, 15 + r.kernel_cpu), hot ? "var(--warn)" : "var(--ok)");
+      $("#sp-heat-sub").textContent = "kernel_task " + r.kernel_cpu + "% CPU · " + (r.speed_limit < 100 ? "CPU limited to " + r.speed_limit + "%" : "no throttling");
+      var b = r.battery;
+      if (b && b.health != null) {
+        $("#sp-bat").textContent = b.health + "% health";
+        setGauge("#sp-bat-g", b.health, b.health < 80 ? "var(--warn)" : "var(--text)");
+        $("#sp-bat-sub").textContent = (b.cycles != null ? b.cycles + " cycles of " + b.design_cycles + " · " : "") + (b.health < 80 ? "Consider a new battery" : "Normal");
+      } else { $("#sp-bat").textContent = "-"; $("#sp-bat-sub").textContent = "No battery data"; }
+      var box = $("#sp-apps"); box.textContent = "";
+      r.apps.forEach(function (a) {
+        var heavy = a.rss > 1500000000 || a.cpu > 50;
+        box.append(el("div", { class: "li" },
+          el("div", { class: "grow" },
+            el("div", { class: "n" }, a.name, heavy ? el("span", { class: "pill p-heavy", text: "heavy" }) : null,
+              a.system ? el("span", { class: "pill p-sys", text: "macOS" }) : null),
+            el("div", { class: "s", text: (a.count > 1 ? a.count + " processes · " : "") + a.cpu + "% CPU" })),
+          el("div", { class: "num", text: fmt(a.rss) }),
+          el("button", { class: "small", disabled: !a.id, text: "Quit", onclick: function () {
+            api("speed_quit", { id: a.id }).then(function () { toast(a.name + " closed."); setTimeout(loadStatus, 1500); })
+              .catch(function (e) { toast(e.message, true); });
+          } })));
+      });
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  function loadStartup() {
+    return api("speed_startup").then(function (r) {
+      var box = $("#sp-start"); box.textContent = "";
+      $("#sp-start-n").textContent = r.items.length + " items";
+      if (r.login_error) box.append(el("div", { class: "empty", text: "Login items: allow Clean3000 to control System Events when macOS asks (System Preferences > Security & Privacy > Privacy > Automation)." }));
+      if (!r.items.length) box.append(el("div", { class: "empty", text: "Nothing extra starts with your Mac." }));
+      r.items.forEach(function (it) {
+        var t = el("button", { class: "tg" + (it.on ? " on" : ""), title: it.on ? "Turn off" : "Turn on" });
+        t.addEventListener("click", function () {
+          var want = !t.classList.contains("on");
+          var go = it.admin ? ask((want ? "Turn on " : "Turn off ") + it.name + "?\nmacOS will ask for your password.") : Promise.resolve(true);
+          go.then(function (ok) { if (!ok) return;
+            run((want ? "Turning on " : "Turning off ") + it.name + "...", function () {
+              return api("speed_startup_set", { id: it.id, on: want }).then(function () {
+                toast(it.name + (want ? " turned on." : " turned off. It stops now and at the next login."));
+                return loadStartup();
+              });
+            });
+          });
+        });
+        box.append(el("div", { class: "li" },
+          el("div", { class: "grow" }, el("div", { class: "n" }, it.name, it.admin ? el("span", { class: "pill p-sys", text: "admin" }) : null),
+            el("div", { class: "s", title: it.label || "", text: it.sub })), t));
+      });
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  function loadVisuals() {
+    return api("speed_visuals").then(function (r) {
+      document.querySelectorAll("[data-vis]").forEach(function (t) { t.classList.toggle("on", !!r[t.dataset.vis]); });
+      $("#sp-dock-sub").textContent = r.dock_autohide ? "No delay when the Dock shows, no bouncing icons"
+        : "No bouncing icons. The delay part works when the Dock hides itself";
+    }).catch(function () {});
+  }
+  document.querySelectorAll("[data-vis]").forEach(function (t) {
+    t.addEventListener("click", function () {
+      var want = !t.classList.contains("on");
+      api("speed_visuals_set", { key: t.dataset.vis, on: want }).then(function (r) {
+        toast(r.message, !r.ok); return loadVisuals();
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  });
+  function renderSpot(r) {
+    var box = $("#sp-spot"); box.textContent = "";
+    if (!r.excluded.length && !r.suggest.length) box.append(el("div", { class: "empty", text: "No folder excluded yet." }));
+    function setSpot(body, msg) {
+      ask(msg + "\nmacOS will ask for your password.").then(function (ok) { if (!ok) return;
+        run("Updating Spotlight...", function () {
+          return api("speed_spotlight_set", body).then(function (x) { renderSpot(x); toast("Spotlight updated."); });
+        });
+      });
+    }
+    r.excluded.forEach(function (x) {
+      box.append(el("div", { class: "li" }, el("div", { class: "grow" }, el("div", { class: "n", text: x.path }), el("div", { class: "s", text: "Excluded" })),
+        el("button", { class: "small", text: "Include again", onclick: function () { setSpot({ id: x.id, add: false }, "Let Spotlight index " + x.path + " again?"); } })));
+    });
+    r.suggest.forEach(function (x) {
+      box.append(el("div", { class: "li" }, el("div", { class: "grow" }, el("div", { class: "n", text: "Suggested: " + x.path }), el("div", { class: "s", text: "Changes often, keeps Spotlight busy" })),
+        el("button", { class: "small primary", text: "Exclude", onclick: function () { setSpot({ id: x.id, add: true }, "Keep " + x.path + " out of Spotlight search?"); } })));
+    });
+  }
+  $("#sp-spot-add").addEventListener("click", function () {
+    run("Pick the folder in the window that opens...", function () {
+      return api("speed_spotlight_set", { pick: true }).then(function (x) { renderSpot(x); toast("Spotlight updated."); });
+    });
+  });
+  var MAINT_HELP = {
+    dns: "Fixes sites that do not load after a network change", periodic: "Rotates system logs and temporary files",
+    fonts: "Fixes garbled fonts and slow previews", openwith: "Removes duplicate apps in the right-click menu",
+    reindex: "When search misses files. Spotlight is slow for about an hour", verify: "Read-only check of Macintosh HD",
+    purge: "Small, short effect: macOS manages memory well by itself", snapshots: "Frees space held by local snapshots"
+  };
+  var MAINT_DEFAULT = { dns: 1, periodic: 1, fonts: 1, snapshots: 1 };
+  function lastText(t) { return t ? "Last run: " + new Date(t * 1000).toLocaleString() : "Never run from Clean3000"; }
+  function loadMaint() {
+    return api("speed_maint").then(function (r) {
+      var box = $("#sp-maint"); box.textContent = "";
+      var cols = [el("div"), el("div")];
+      r.tasks.forEach(function (t, i) {
+        var cb = el("input", { type: "checkbox", value: t.key });
+        cb.checked = !!MAINT_DEFAULT[t.key];
+        cols[i < 4 ? 0 : 1].append(el("label", { class: "chk" }, cb, el("div", null, el("b", { text: t.name }), el("div", { class: "help", text: MAINT_HELP[t.key] || "" }))));
+      });
+      box.append(cols[0], cols[1]);
+      $("#sp-last").textContent = lastText(r.last);
+    }).catch(function () {});
+  }
+  $("#sp-run").addEventListener("click", function () {
+    var keys = Array.from(document.querySelectorAll("#sp-maint input:checked")).map(function (c) { return c.value; });
+    if (!keys.length) { toast("Pick at least one task.", true); return; }
+    run("Running " + keys.length + " tasks. Some take a few minutes...", function () {
+      return api("speed_maint_run", { tasks: keys }).then(function (r) {
+        setDisk(r.disk);
+        $("#sp-last").textContent = lastText(r.last);
+        toast(r.results.map(function (x) { return x.name + ": " + (x.result === "ok" ? "done" : x.result); }).join("\n") +
+          (r.freed > 1000000 ? "\nSpace freed: " + fmt(r.freed) : ""));
+      });
+    });
+  });
+  $("#sp-refresh").addEventListener("click", function () { loadStatus(); loadStartup(); loadVisuals(); });
+  $("#sp-restart").addEventListener("click", function (e) {
+    e.preventDefault();
+    ask("Restart the Mac now?\nApps ask to save open work first.").then(function (ok) {
+      if (ok) api("speed_restart").catch(function (er) { toast(er.message, true); });
+    });
+  });
+  var speedLoaded = false;
+  function openSpeed() {
+    loadStatus();
+    speedTimer = setInterval(function () { if (tab === "speed" && $("#busy").hidden) loadStatus(); }, 5000);
+    if (!speedLoaded) {
+      speedLoaded = true;
+      loadStartup(); loadVisuals(); loadMaint();
+      api("speed_spotlight").then(renderSpot).catch(function () {});
+    }
   }
 
   /* ---------------- IPHONE */
@@ -648,6 +895,8 @@
     });
   });
   if (!TOKEN) toast("Open Clean3000 from its app icon.", true);
+  var startTab = new URLSearchParams(location.hash.slice(1)).get("tab");
+  if (startTab) { var nb = document.querySelector('nav button[data-tab="' + startTab + '"]'); if (nb) nb.click(); }
   loadSystem();
   renderFooter();
 })();

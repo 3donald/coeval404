@@ -46,7 +46,7 @@ pyinstaller --noconfirm --clean --windowed --name Clean3000 \
 APP=dist/Clean3000.app
 # drop optional native libraries Clean3000 never loads (USB recovery mode, tunnels)
 find "$APP" \( -name 'libusb*.dylib' -o -name 'ossl-modules' \) -prune -print -exec rm -rf {} + || true
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.1" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$APP/Contents/Info.plist" 2>/dev/null || \
   /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'Clean3000 asks macOS for your admin password to clean system caches.'" "$APP/Contents/Info.plist" 2>/dev/null || true

@@ -31,7 +31,7 @@ try:
 except Exception:  # pragma: no cover
     certifi = None
 
-VERSION = "1.0"
+VERSION = "1.1"
 HOME = os.path.realpath(os.path.expanduser("~"))
 APP_DIR = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
 SUPPORT_DIR = os.path.join(HOME, "Library", "Application Support", "Clean3000")
@@ -134,6 +134,8 @@ DEV_PATHS = [
     ("Xcode iOS DeviceSupport", H("Library", "Developer", "Xcode", "iOS DeviceSupport")),
     ("iOS Simulator caches", H("Library", "Developer", "CoreSimulator", "Caches")),
     ("Gradle caches", H(".gradle", "caches")),
+    ("Homebrew downloads", H("Library", "Caches", "Homebrew")),
+    ("pip cache", H("Library", "Caches", "pip")),
 ]
 
 MEDIA_PATHS = [
@@ -149,8 +151,8 @@ MEDIA_PATHS = [
 def scan_mac():
     groups = []
 
-    def child_group(key, title, root, note, risk="safe"):
-        paths = children(root)
+    def child_group(key, title, root, note, risk="safe", skip=()):
+        paths = [p for p in children(root) if p not in skip]
         items = []
         for p, s in zip(paths, sizes(paths)):
             if s < MIN_SHOW:
@@ -177,7 +179,8 @@ def scan_mac():
         groups.append({"key": key, "title": title, "note": note, "items": items})
 
     child_group("caches", "App caches", H("Library", "Caches"),
-                "Temporary files apps rebuild on their own. Close the apps before cleaning.")
+                "Temporary files apps rebuild on their own. Close the apps before cleaning.",
+                skip=(H("Library", "Caches", "Homebrew"), H("Library", "Caches", "pip")))
     child_group("logs", "Logs", H("Library", "Logs"), "Old activity and crash reports. Safe to remove.")
     fixed_group("dev", "Developer caches", DEV_PATHS,
                 "Package and build caches. They download again only when a project needs them.")
@@ -1100,6 +1103,649 @@ def mail_empty_trash(body):
         _logout(M)
 
 
+# ================================================================ SPEED
+STATE_FILE = os.path.join(SUPPORT_DIR, "state.json")
+
+
+def _run(args, timeout=30):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except Exception as e:
+        return 1, "", str(e)
+
+
+def _state():
+    try:
+        with open(STATE_FILE) as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _save_state(st):
+    os.makedirs(SUPPORT_DIR, exist_ok=True)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(st, fh)
+    os.replace(tmp, STATE_FILE)
+
+
+# ---------------------------------------------------------------- parsers (pure, unit tested)
+def parse_vm_stat(text):
+    """vm_stat output -> dict of page counts plus page size."""
+    out = {"page_size": 4096}
+    m = re.search(r"page size of (\d+) bytes", text)
+    if m:
+        out["page_size"] = int(m.group(1))
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip().rstrip(".")
+        if v.isdigit():
+            out[k.strip().strip('"').lower()] = int(v)
+    return out
+
+
+def memory_used(vm, total):
+    """Like Activity Monitor: app memory + wired + compressed."""
+    ps = vm.get("page_size", 4096)
+    anon = vm.get("anonymous pages")
+    if anon is None:  # older macOS without the anonymous counter
+        anon = vm.get("pages active", 0) + vm.get("pages inactive", 0) - vm.get("file-backed pages", 0)
+    app = max(0, anon - vm.get("pages purgeable", 0))
+    used = (app + vm.get("pages wired down", 0) + vm.get("pages occupied by compressor", 0)) * ps
+    return max(0, min(total, used)), vm.get("pages occupied by compressor", 0) * ps
+
+
+def parse_swap(text):
+    """'total = 2048.00M  used = 1234.50M  free = 813.50M  (encrypted)' -> used bytes, total bytes."""
+    def val(name):
+        m = re.search(name + r"\s*=\s*([\d.]+)([KMGT])", text)
+        if not m:
+            return 0
+        mult = {"K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}[m.group(2)]
+        return int(float(m.group(1)) * mult)
+    return val("used"), val("total")
+
+
+def parse_boottime(text):
+    m = re.search(r"sec\s*=\s*(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def parse_therm(text):
+    """pmset -g therm -> CPU speed limit in percent (100 = no throttling)."""
+    m = re.search(r"CPU_Speed_Limit\s*=\s*(\d+)", text)
+    return int(m.group(1)) if m else 100
+
+
+def parse_battery(data):
+    """ioreg -rn AppleSmartBattery -a (plist bytes) -> dict or None."""
+    try:
+        arr = plistlib.loads(data)
+    except Exception:
+        return None
+    if not arr:
+        return None
+    b = arr[0] if isinstance(arr, list) else arr
+    design = b.get("DesignCapacity") or 0
+    full = b.get("AppleRawMaxCapacity") or b.get("MaxCapacity") or 0
+    if full and full <= 100 and b.get("NominalChargeCapacity"):
+        full = b.get("NominalChargeCapacity")
+    health = round(100.0 * full / design) if design and full else None
+    if health is not None:
+        health = max(1, min(100, health))
+    return {"cycles": b.get("CycleCount"), "design_cycles": b.get("DesignCycleCount9C") or 1000,
+            "health": health, "charging": bool(b.get("IsCharging")), "plugged": bool(b.get("ExternalConnected")),
+            "percent": b.get("CurrentCapacity") if (b.get("CurrentCapacity") or 0) <= 100 else None}
+
+
+def parse_ps(text):
+    """ps -axo pid=,rss=,%cpu=,comm= -> list of (pid, rss_bytes, cpu, path)."""
+    out = []
+    for line in text.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        try:
+            out.append((int(parts[0]), int(parts[1]) * 1024, float(parts[2].replace(",", ".")), parts[3]))
+        except ValueError:
+            continue
+    return out
+
+
+def app_bundle(path):
+    """Outermost .app bundle in an executable path, or None."""
+    i = path.find(".app/")
+    if i < 0:
+        return path if path.endswith(".app") else None
+    return path[: i + 4]
+
+
+USER_APP_ROOTS = ("/Applications/", H("Applications") + "/")
+
+
+def group_processes(procs):
+    """Group processes by app bundle; returns list of dicts sorted by memory."""
+    groups = {}
+    for pid, rss, cpu, path in procs:
+        bundle = app_bundle(path)
+        key = bundle or os.path.basename(path) or path
+        g = groups.setdefault(key, {"key": key, "bundle": bundle, "rss": 0, "cpu": 0.0, "count": 0, "pids": []})
+        g["rss"] += rss
+        g["cpu"] += cpu
+        g["count"] += 1
+        g["pids"].append(pid)
+    out = []
+    for g in groups.values():
+        b = g["bundle"]
+        name = os.path.basename(b)[:-4] if b else g["key"]
+        g["name"] = name
+        g["user_app"] = bool(b) and b.startswith(USER_APP_ROOTS)
+        out.append(g)
+    out.sort(key=lambda g: -g["rss"])
+    return out
+
+
+def parse_launchctl_disabled(text):
+    """launchctl print-disabled -> {label: disabled_bool}."""
+    out = {}
+    for m in re.finditer(r'"([^"]+)"\s*=>\s*(true|false|disabled|enabled)', text):
+        out[m.group(1)] = m.group(2) in ("true", "disabled")
+    return out
+
+
+# ---------------------------------------------------------------- status
+def speed_status(body):
+    total = 0
+    code, out, _ = _run(["sysctl", "-n", "hw.memsize"])
+    if code == 0 and out.strip().isdigit():
+        total = int(out.strip())
+    _, vmtxt, _ = _run(["vm_stat"])
+    used, compressed = memory_used(parse_vm_stat(vmtxt), total) if total else (0, 0)
+    _, lvl, _ = _run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"])
+    level = int(lvl.strip()) if lvl.strip().isdigit() else 1
+    _, freepct, _ = _run(["sysctl", "-n", "kern.memorystatus_level"])
+    pressure = 100 - int(freepct.strip()) if freepct.strip().isdigit() else (round(100 * used / total) if total else 0)
+    _, sw, _ = _run(["sysctl", "-n", "vm.swapusage"])
+    swap_used, swap_total = parse_swap(sw)
+    _, bt, _ = _run(["sysctl", "-n", "kern.boottime"])
+    boot = parse_boottime(bt)
+    uptime = int(time.time() - boot) if boot else None
+    _, th, _ = _run(["pmset", "-g", "therm"])
+    speed_limit = parse_therm(th)
+    _, pstxt, _ = _run(["ps", "-axo", "pid=,rss=,%cpu=,comm="])
+    procs = parse_ps(pstxt)
+    kernel = sum(c for pid, r, c, p in procs if pid == 0 or os.path.basename(p) == "kernel_task")
+    try:
+        bat = parse_battery(subprocess.run(["ioreg", "-rn", "AppleSmartBattery", "-a"], capture_output=True,
+                                           timeout=20).stdout)
+    except Exception:
+        bat = None
+
+    apps = []
+    for g in group_processes(procs)[:40]:
+        if g["rss"] < 50 * 1024 * 1024 and len(apps) >= 6:
+            break
+        item = {"name": g["name"], "rss": g["rss"], "cpu": round(g["cpu"], 1), "count": g["count"],
+                "system": not g["user_app"]}
+        if g["user_app"]:
+            bid = ""
+            try:
+                with open(os.path.join(g["bundle"], "Contents", "Info.plist"), "rb") as fh:
+                    bid = plistlib.load(fh).get("CFBundleIdentifier", "")
+            except Exception:
+                pass
+            if bid:
+                item["id"] = reg("app", bundle=g["bundle"], bid=bid, name=g["name"])
+            else:
+                item["system"] = True
+        apps.append(item)
+        if len(apps) >= 10:
+            break
+
+    disk = disk_info()
+    tips = []
+    if level >= 4 or pressure >= 80:
+        tips.append("Memory pressure is high. Quit apps you are not using, starting from the top of Heavy apps now.")
+    if swap_used >= 2 * 1024 ** 3:
+        tips.append("Swap in use: %.1f GB. A restart clears it and is the fastest fix on an 8 GB Mac." % (swap_used / 1024 ** 3))
+    if uptime and uptime > 7 * 86400:
+        tips.append("The Mac has been on for %d days. Restart it once a week to keep it fast." % (uptime // 86400))
+    if disk and disk["total"] and disk["free"] / disk["total"] < 0.15:
+        tips.append("Less than 15% of the disk is free. macOS needs space for swap: clean the Mac tab first.")
+    if speed_limit < 100 or kernel > 60:
+        tips.append("The Mac is slowing itself down because of heat. Keep the vents free; if it happens often, have the fans cleaned.")
+    return {"total": total, "used": used, "compressed": compressed, "level": level, "pressure": max(0, min(100, pressure)),
+            "swap_used": swap_used, "swap_total": swap_total, "uptime": uptime, "speed_limit": speed_limit,
+            "kernel_cpu": round(kernel, 1), "battery": bat, "disk": disk, "apps": apps, "tips": tips}
+
+
+def speed_quit(body):
+    rec = get_reg(body.get("id"), "app")
+    bid = rec["bid"]
+    if not re.match(r"^[A-Za-z0-9.\-_]+$", bid):
+        raise UserError("This app cannot be quit from here.")
+    code, _, err = _run(["osascript", "-e", 'tell application id "%s" to quit' % bid], timeout=60)
+    if code != 0:
+        if "-128" in err:
+            raise UserError("%s did not quit (cancelled in the app)." % rec["name"])
+        raise UserError("%s did not quit: %s" % (rec["name"], err.strip() or "unknown reason"))
+    return {"ok": True}
+
+
+def speed_restart(body):
+    code, _, err = _run(["osascript", "-e", 'tell application "System Events" to restart'], timeout=60)
+    if code != 0:
+        raise UserError("macOS did not start the restart: " + (err.strip() or "unknown reason"))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- startup items
+KNOWN_AGENTS = [
+    ("keystone", "Google Updater"), ("com.google.GoogleUpdater", "Google Updater"),
+    ("com.adobe.ccxprocess", "Adobe Creative Cloud helper"), ("com.adobe.AdobeCreativeCloud", "Adobe Creative Cloud"),
+    ("com.adobe.GC", "Adobe Genuine Service"), ("com.adobe.ARM", "Adobe Acrobat Updater"),
+    ("com.adobe.acc", "Adobe Creative Cloud"), ("com.dropbox", "Dropbox"), ("us.zoom", "Zoom"),
+    ("com.spotify", "Spotify"), ("com.microsoft.update", "Microsoft AutoUpdate"),
+    ("com.microsoft.autoupdate", "Microsoft AutoUpdate"), ("com.microsoft.OneDrive", "OneDrive"),
+    ("com.skype", "Skype"), ("com.teamviewer", "TeamViewer"), ("org.virtualbox", "VirtualBox"),
+    ("com.oracle.java", "Java Updater"), ("com.logitech", "Logitech"), ("com.wacom", "Wacom"),
+    ("com.docker", "Docker"), ("com.valvesoftware", "Steam"), ("com.epicgames", "Epic Games"),
+]
+
+AGENT_DIRS = [
+    (H("Library", "LaunchAgents"), "gui", False, "Your account"),
+    ("/Library/LaunchAgents", "gui", True, "All users"),
+    ("/Library/LaunchDaemons", "system", True, "System service"),
+]
+
+
+def _friendly(label, program):
+    low = label.lower()
+    for key, name in KNOWN_AGENTS:
+        if key.lower() in low:
+            return name
+    if program:
+        b = app_bundle(program)
+        if b:
+            return os.path.basename(b)[:-4]
+        return os.path.basename(program)
+    return label
+
+
+def _login_items():
+    lines = ['set out to ""', 'tell application "System Events"', 'repeat with li in every login item',
+             'set out to out & (name of li) & tab & (path of li) & linefeed', 'end repeat', 'end tell', 'return out']
+    args = ["osascript"]
+    for l in lines:
+        args += ["-e", l]
+    code, out, err = _run(args, timeout=60)
+    if code != 0:
+        return None, err.strip()
+    items = []
+    for line in out.splitlines():
+        if "\t" in line:
+            name, path = line.split("\t", 1)
+            if name.strip():
+                items.append((name.strip(), path.strip()))
+    return items, ""
+
+
+def speed_startup(body):
+    uid = os.getuid()
+    st = _state()
+    items = []
+    li, li_err = _login_items()
+    for name, path in (li or []):
+        items.append({"id": reg("login", name=name, path=path), "name": name, "sub": "Login item",
+                      "on": True, "admin": False})
+    for name, path in (st.get("removed_login_items") or {}).items():
+        if li is not None and any(n == name for n, _ in li):
+            continue
+        items.append({"id": reg("login", name=name, path=path), "name": name, "sub": "Login item · off",
+                      "on": False, "admin": False})
+    _, gtxt, _ = _run(["launchctl", "print-disabled", "gui/%d" % uid])
+    _, stxt, _ = _run(["launchctl", "print-disabled", "system"])
+    disabled = {"gui": parse_launchctl_disabled(gtxt), "system": parse_launchctl_disabled(stxt)}
+    for folder, domain, admin, where in AGENT_DIRS:
+        for p in children(folder):
+            if not p.endswith(".plist"):
+                continue
+            try:
+                with open(p, "rb") as fh:
+                    pl = plistlib.load(fh)
+            except Exception:
+                continue
+            label = pl.get("Label") or os.path.basename(p)[:-6]
+            if label.startswith("com.apple."):
+                continue
+            prog = pl.get("Program") or (pl.get("ProgramArguments") or [""])[0]
+            off = disabled[domain].get(label, bool(pl.get("Disabled")))
+            when = "runs at login" if pl.get("RunAtLoad") or pl.get("KeepAlive") else ""
+            if pl.get("StartInterval"):
+                iv = int(pl["StartInterval"])
+                when = "runs every %s" % ("hour" if iv == 3600 else ("%d min" % (iv // 60) if iv < 3600 else "%d hours" % (iv // 3600)))
+            sub = " · ".join(x for x in [where, folder.replace(HOME, "~", 1), when] if x)
+            items.append({"id": reg("agent", label=label, path=p, domain=domain, admin=admin),
+                          "name": _friendly(label, prog), "sub": sub, "label": label, "on": not off, "admin": admin})
+    return {"items": items, "login_error": li_err if li is None else ""}
+
+
+def _admin_sh(cmd, timeout=3600):
+    esc = cmd.replace("\\", "\\\\").replace('"', '\\"')
+    script = 'do shell script "%s" with administrator privileges' % esc
+    code, out, err = _run(["osascript", "-e", script], timeout=timeout)
+    if code != 0:
+        if "-128" in err:
+            raise UserError("Cancelled.")
+        raise UserError(err.strip() or "The admin command did not run.")
+    return out
+
+
+def _shq(s):
+    import shlex
+    return shlex.quote(s)
+
+
+def speed_startup_set(body):
+    on = bool(body.get("on"))
+    iid = body.get("id")
+    uid = os.getuid()
+    with _REG_LOCK:
+        rec = _REG.get(iid)
+    if not rec or rec.get("kind") not in ("login", "agent"):
+        raise UserError("This item is no longer valid. Open the Speed tab again.")
+    if rec["kind"] == "login":
+        st = _state()
+        removed = st.setdefault("removed_login_items", {})
+        name, path = rec["name"], rec["path"]
+        if on:
+            if not path or not os.path.exists(path):
+                raise UserError("%s is no longer installed." % name)
+            esc = path.replace("\\", "\\\\").replace('"', '\\"')
+            script = 'tell application "System Events" to make login item at end with properties {path:"%s", hidden:false}' % esc
+            code, _, err = _run(["osascript", "-e", script])
+            if code != 0:
+                raise UserError("macOS refused: " + err.strip())
+            removed.pop(name, None)
+        else:
+            esc = name.replace("\\", "\\\\").replace('"', '\\"')
+            code, _, err = _run(["osascript", "-e", 'tell application "System Events" to delete login item "%s"' % esc])
+            if code != 0:
+                raise UserError("macOS refused: " + err.strip())
+            removed[name] = path
+        _save_state(st)
+        return {"ok": True}
+    label, path, domain = rec["label"], rec["path"], rec["domain"]
+    if not re.match(r"^[A-Za-z0-9.\-_]+$", label):
+        raise UserError("This item has an unusual name and is left as it is.")
+    target = ("gui/%d/%s" % (uid, label)) if domain == "gui" else ("system/" + label)
+    dom = ("gui/%d" % uid) if domain == "gui" else "system"
+    if on:
+        cmd = "launchctl enable %s; launchctl bootstrap %s %s 2>/dev/null; true" % (target, dom, _shq(path))
+    else:
+        cmd = "launchctl disable %s; launchctl bootout %s 2>/dev/null; true" % (target, target)
+    if domain == "system":
+        _admin_sh(cmd)
+    else:
+        code, _, err = _run(["/bin/sh", "-c", cmd])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- visuals
+def _read_bool(domain, key):
+    code, out, _ = _run(["defaults", "read", domain, key])
+    return code == 0 and out.strip() in ("1", "true", "YES")
+
+
+def _read_float(domain, key):
+    code, out, _ = _run(["defaults", "read", domain, key])
+    try:
+        return float(out.strip()) if code == 0 else None
+    except ValueError:
+        return None
+
+
+def speed_visuals(body):
+    return {"transparency": _read_bool("com.apple.universalaccess", "reduceTransparency"),
+            "motion": _read_bool("com.apple.universalaccess", "reduceMotion"),
+            "dock": _read_float("com.apple.dock", "autohide-delay") == 0.0,
+            "dock_autohide": _read_bool("com.apple.dock", "autohide")}
+
+
+def speed_visuals_set(body):
+    key, on = body.get("key"), bool(body.get("on"))
+    if key in ("transparency", "motion"):
+        k = "reduceTransparency" if key == "transparency" else "reduceMotion"
+        code, _, err = _run(["defaults", "write", "com.apple.universalaccess", k, "-bool", "true" if on else "false"])
+        if code != 0:
+            _run(["open", "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Display"])
+            return {"ok": False, "opened": True,
+                    "message": "macOS protects this setting. System Preferences is open on Accessibility > Display: "
+                               "tick \"%s\" there." % ("Reduce transparency" if key == "transparency" else "Reduce motion")}
+        return {"ok": True, "message": "Saved. Log out and back in to see the change everywhere."}
+    if key == "dock":
+        if on:
+            _run(["defaults", "write", "com.apple.dock", "autohide-delay", "-float", "0"])
+            _run(["defaults", "write", "com.apple.dock", "autohide-time-modifier", "-float", "0.35"])
+            _run(["defaults", "write", "com.apple.dock", "launchanim", "-bool", "false"])
+        else:
+            for k in ("autohide-delay", "autohide-time-modifier", "launchanim"):
+                _run(["defaults", "delete", "com.apple.dock", k])
+        _run(["killall", "Dock"])
+        return {"ok": True, "message": "Dock updated."}
+    raise UserError("Unknown setting.")
+
+
+# ---------------------------------------------------------------- Spotlight
+SPOTLIGHT_PLIST = "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
+SPOTLIGHT_SUGGEST = [H("Dropbox"), H("Downloads"), H("Library", "CloudStorage"), H("Developer"), H("Projects"),
+                     H("Sites"), H("Movies"), H("Library", "Application Support", "MobileSync")]
+
+
+def speed_spotlight(body):
+    st = _state()
+    excluded = [p for p in st.get("spotlight_excluded", [])]
+    suggest = [p for p in SPOTLIGHT_SUGGEST if os.path.isdir(p) and p not in excluded]
+    return {"excluded": [{"id": reg("spot", path=p), "path": p.replace(HOME, "~", 1)} for p in excluded],
+            "suggest": [{"id": reg("spot", path=p), "path": p.replace(HOME, "~", 1)} for p in suggest]}
+
+
+def _spotlight_cmd(path, add):
+    """Root shell script that adds or removes one folder in Spotlight's privacy list."""
+    head = ('F=%s; P=%s; PB=/usr/libexec/PlistBuddy; ' % (_shq(SPOTLIGHT_PLIST), _shq(path)))
+    if add:
+        body = ('i=0; found=0; while v=$($PB -c "Print :Exclusions:$i" "$F" 2>/dev/null); do '
+                '[ "$v" = "$P" ] && found=1; i=$((i+1)); done; '
+                '[ $found = 1 ] || defaults write "${F%.plist}" Exclusions -array-add "$P"; ')
+    else:
+        body = ('i=0; while v=$($PB -c "Print :Exclusions:$i" "$F" 2>/dev/null); do '
+                'if [ "$v" = "$P" ]; then $PB -c "Delete :Exclusions:$i" "$F"; else i=$((i+1)); fi; done; ')
+    return head + body + "killall mds 2>/dev/null; true"
+
+
+def speed_spotlight_set(body):
+    add = bool(body.get("add"))
+    if body.get("pick"):
+        code, out, err = _run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Folder to keep out of Spotlight")'],
+                              timeout=600)
+        if code != 0:
+            raise UserError("Cancelled.")
+        path = os.path.realpath(out.strip())
+        add = True
+    else:
+        with _REG_LOCK:
+            rec = _REG.get(body.get("id"))
+        if not rec or rec.get("kind") != "spot":
+            raise UserError("This item is no longer valid. Open the Speed tab again.")
+        path = rec["path"]
+    if not os.path.isdir(path) or path in ("/", HOME, "/System", "/Applications", "/Users"):
+        raise UserError("Pick a normal folder, not the whole disk or home folder.")
+    try:
+        _admin_sh(_spotlight_cmd(path, add), timeout=120)
+    except UserError as e:
+        if str(e) == "Cancelled.":
+            raise
+        _run(["open", "x-apple.systempreferences:com.apple.preference.spotlight?Privacy"])
+        raise UserError("macOS did not allow the change. Spotlight settings are open on Privacy: "
+                        "drag the folder there (or give Clean3000 Full Disk Access and retry).")
+    st = _state()
+    lst = st.setdefault("spotlight_excluded", [])
+    if add and path not in lst:
+        lst.append(path)
+    if not add and path in lst:
+        lst.remove(path)
+    _save_state(st)
+    return speed_spotlight({})
+
+
+# ---------------------------------------------------------------- maintenance
+LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/"
+              "Support/lsregister")
+MAINT = {
+    # key: (user command or None, root command or None)
+    "dns": (None, "dscacheutil -flushcache; killall -HUP mDNSResponder"),
+    "periodic": (None, "periodic daily weekly monthly"),
+    "fonts": ("qlmanage -r cache >/dev/null 2>&1; qlmanage -r >/dev/null 2>&1; atsutil databases -removeUser >/dev/null 2>&1",
+              "atsutil databases -remove >/dev/null 2>&1"),
+    "openwith": (LSREGISTER + " -kill -r -domain local -domain system -domain user", None),
+    "reindex": (None, "mdutil -E / >/dev/null"),
+    "verify": (None, "diskutil verifyVolume / 2>&1 | tail -3"),
+    "purge": (None, "purge"),
+    "snapshots": (None, "tmutil thinlocalsnapshots / 999999999999 4 >/dev/null 2>&1"),
+}
+MAINT_NAMES = {"dns": "Flush DNS cache", "periodic": "Run maintenance scripts", "fonts": "Clear font and Quick Look caches",
+               "openwith": "Rebuild \"Open With\" menu", "reindex": "Reindex Spotlight", "verify": "Verify disk",
+               "purge": "Free inactive memory", "snapshots": "Thin Time Machine snapshots"}
+
+
+def speed_maint(body):
+    st = _state()
+    return {"last": st.get("maint_last"), "tasks": [{"key": k, "name": MAINT_NAMES[k]} for k in MAINT]}
+
+
+def speed_maint_run(body):
+    keys = [k for k in (body.get("tasks") or []) if k in MAINT]
+    if not keys:
+        raise UserError("Pick at least one task.")
+    before = disk_info()
+    results = {}
+    for k in keys:
+        user_cmd = MAINT[k][0]
+        if user_cmd:
+            code, out, err = _run(["/bin/sh", "-c", user_cmd], timeout=900)
+            results[k] = "ok" if code == 0 else (err.strip()[-200:] or "failed")
+    root = [(k, MAINT[k][1]) for k in keys if MAINT[k][1]]
+    if root:
+        marker = "@@C3K@@"
+        script = "; ".join("echo %s%s; %s" % (marker, k, c) for k, c in root)
+        out = _admin_sh(script + "; true", timeout=3600)
+        chunks = out.split(marker)
+        for ch in chunks[1:]:
+            k, _, rest = ch.partition("\n") if "\n" in ch else (ch.strip(), "", "")
+            k = k.strip()
+            msg = rest.strip()
+            if k == "verify":
+                results[k] = msg.splitlines()[-1] if msg else "done"
+            elif results.get(k, "ok") == "ok":
+                results[k] = "ok"
+    after = disk_info()
+    st = _state()
+    st["maint_last"] = int(time.time())
+    _save_state(st)
+    freed = max(0, (after or {}).get("free", 0) - (before or {}).get("free", 0))
+    return {"results": [{"key": k, "name": MAINT_NAMES[k], "result": results.get(k, "ok")} for k in keys],
+            "freed": freed, "disk": after, "last": st["maint_last"]}
+
+
+# ---------------------------------------------------------------- duplicates
+SF_DATALESS = 0x40000000
+
+
+def _digest(path, full=False):
+    import hashlib
+    h = hashlib.blake2b(digest_size=20)
+    with open(path, "rb") as fh:
+        if full:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        else:
+            h.update(fh.read(65536))
+            try:
+                fh.seek(-65536, 2)
+            except OSError:
+                pass
+            h.update(fh.read(65536))
+    return h.hexdigest()
+
+
+def find_duplicates(paths_sizes, full_hash=True):
+    """paths_sizes: list of (path, size, mtime). Returns groups of identical files, newest first in each group."""
+    by_size = {}
+    for p, s, m in paths_sizes:
+        by_size.setdefault(s, []).append((p, s, m))
+    groups = []
+    for s, lst in by_size.items():
+        if len(lst) < 2:
+            continue
+        by_quick = {}
+        for p, s2, m in lst:
+            try:
+                by_quick.setdefault(_digest(p), []).append((p, s2, m))
+            except Exception:
+                continue
+        for q in by_quick.values():
+            if len(q) < 2:
+                continue
+            by_full = {}
+            for p, s2, m in q:
+                try:
+                    by_full.setdefault(_digest(p, True) if full_hash else "q", []).append((p, s2, m))
+                except Exception:
+                    continue
+            for f in by_full.values():
+                if len(f) >= 2:
+                    f.sort(key=lambda x: -x[2])
+                    groups.append(f)
+    groups.sort(key=lambda g: -(g[0][1] * (len(g) - 1)))
+    return groups
+
+
+def scan_duplicates(body):
+    min_mb = max(1, min(int(body.get("min_mb") or 5), 10000))
+    args = ["find", HOME, "-xdev", "(", "-path", H("Library"), "-o", "-path", H(".Trash")]
+    for n in PRUNE_NAMES:
+        args += ["-o", "-name", n]
+    args += [")", "-prune", "-o", "-type", "f", "-size", "+%dk" % (min_mb * 1024), "-print0"]
+    cands = []
+    for p in _find(args):
+        try:
+            st = os.lstat(p)
+        except Exception:
+            continue
+        if getattr(st, "st_flags", 0) & SF_DATALESS or st.st_blocks * 512 < st.st_size * 0.5:
+            continue  # cloud placeholder: reading it would download it
+        cands.append((p, st.st_size, st.st_mtime))
+    groups = find_duplicates(cands)
+    items = []
+    for g in groups[:400]:
+        keep = g[0][0]
+        for p, s, m in g[1:]:
+            note = "Same as " + keep.replace(HOME, "~", 1) + " (kept, newest)"
+            if "/Dropbox" in p or "/CloudStorage/" in p:
+                note += " · synced folder: deleted from the cloud too"
+            iid = reg("fs", path=p, mode="trash", root=os.path.dirname(p), size=s)
+            items.append({"id": iid, "name": os.path.basename(p), "sub": p.replace(HOME, "~", 1), "size": s,
+                          "risk": "caution", "note": note, "reveal": True})
+    total = sum(i["size"] for i in items)
+    return {"group": {"key": "dups", "title": "Duplicate files (%d groups)" % len(groups),
+                      "note": "Same content, byte by byte. The newest copy of each file is kept; the extra copies go to the Trash.",
+                      "items": items}, "total": total}
+
+
 # ---------------------------------------------------------------- server
 def mac_scan(body):
     return scan_mac()
@@ -1129,6 +1775,12 @@ ROUTES = {
     "iphone_photos": iphone_photos, "iphone_export": iphone_export,
     "mail_accounts": mail_accounts, "mail_add": mail_add, "mail_remove": mail_remove, "mail_scan": mail_scan,
     "mail_save": mail_save, "mail_trash": mail_trash, "mail_empty_trash": mail_empty_trash,
+    "mac_dups": scan_duplicates,
+    "speed_status": speed_status, "speed_quit": speed_quit, "speed_restart": speed_restart,
+    "speed_startup": speed_startup, "speed_startup_set": speed_startup_set,
+    "speed_visuals": speed_visuals, "speed_visuals_set": speed_visuals_set,
+    "speed_spotlight": speed_spotlight, "speed_spotlight_set": speed_spotlight_set,
+    "speed_maint": speed_maint, "speed_maint_run": speed_maint_run,
     "open_url": open_url, "quit": quit_app,
 }
 

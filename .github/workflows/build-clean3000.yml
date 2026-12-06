@@ -20,6 +20,11 @@ jobs:
           sleep 12
           screencapture -x dist/screenshot.png || true
           pkill -f Clean3000.app || true
+          sleep 2
+          CLEAN3000_TAB=speed dist/Clean3000.app/Contents/MacOS/Clean3000 &
+          sleep 25
+          screencapture -x dist/screenshot-speed.png || true
+          pkill -f Clean3000.app || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -27,11 +32,13 @@ jobs:
           path: |
             dist/Clean3000.zip
             dist/screenshot.png
+            dist/screenshot-speed.png
       - name: Save app in branch
         run: |
           mkdir -p release
           cp dist/Clean3000.zip release/
           cp dist/screenshot.png release/ 2>/dev/null || true
+          cp dist/screenshot-speed.png release/ 2>/dev/null || true
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add release
