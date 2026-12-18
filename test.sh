@@ -26,7 +26,7 @@ for f in "$T"/img/*.jpg; do
 done
 check "full size 1200x1500" '[ "$(prop "$B-p001-01.jpg" pixelWidth)x$(prop "$B-p001-01.jpg" pixelHeight)" = "1200x1500" ]'
 check "full size CMYK 1000x1400" '[ "$(prop "$B-p002-01.jpg" pixelWidth)x$(prop "$B-p002-01.jpg" pixelHeight)" = "1000x1400" ]'
-check "gray 900x1200" '[ "$(prop "$B-p003-02.jpg" pixelWidth)" = "900" ]'
+check "gray 900x1200" '[ "$(prop "$B-p003-03.jpg" pixelWidth)" = "900" ]'
 check "indexed in form 700x900" 'grep -q "EXPORT.*700x900.*Indexed" "$T/log.txt"'
 cyan() { read -r r g b <<< "$("$BIN" --avg "$1")"; echo "   avg $r $g $b"; [ "$r" -lt 90 ] && [ "$b" -gt 120 ] && [ "$b" -gt "$r" ]; }
 check "CMYK Photoshop-style stays cyan" 'cyan "$B-p002-01.jpg"'
