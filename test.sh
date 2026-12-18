@@ -42,5 +42,15 @@ check "spread RGB 72 dpi" '[ "$(prop "$S" space)" = "RGB" ] && [ "$(prop "$S" dp
 "$BIN" --pages tests/sample.pdf "$T/pages" single 150 > /dev/null
 check "3 single pages" '[ "$(ls "$T/pages" | wc -l | tr -d " ")" = "3" ]'
 
+echo "--- PDF already in spreads"
+"$BIN" --pages tests/spreads.pdf "$T/sp2" spreads 150 | tee "$T/log3.txt"
+check "3 files, one per spread" '[ "$(ls "$T/sp2" | wc -l | tr -d " ")" = "3" ]'
+check "cover stays single width" '[ "$(prop "$T/sp2/spreads-spread-001.jpg" pixelWidth)" = "1250" ]'
+check "spread stays one spread wide" '[ "$(prop "$T/sp2/spreads-spread-002-003.jpg" pixelWidth)x$(prop "$T/sp2/spreads-spread-002-003.jpg" pixelHeight)" = "2500x1667" ]'
+check "second spread numbered 004-005" '[ -f "$T/sp2/spreads-spread-004-005.jpg" ]'
+"$BIN" --pages tests/spreads.pdf "$T/sp3" single 150 > /dev/null
+check "5 single pages from spreads" '[ "$(ls "$T/sp3" | wc -l | tr -d " ")" = "5" ]'
+check "half spread is one page wide" '[ "$(prop "$T/sp3/spreads-page-003.jpg" pixelWidth)" = "1250" ]'
+
 mkdir -p dist && cp "$T/img/sample-p002-01.jpg" "$T/img/sample-p002-02.jpg" "$T/img/sample-p003-03.jpg" "$S" dist/ 2>/dev/null
 exit $FAIL

@@ -411,6 +411,13 @@ final class Candidate {
     }
 }
 
+struct Piece {
+    let page: Int
+    let half: Int // 0 whole page, 1 left half, 2 right half
+    let number: Int
+    let span: Int
+}
+
 final class PDFSource {
     let url: URL
     let doc: CGPDFDocument
@@ -583,28 +590,70 @@ final class PDFSource {
         return (rot == 90 || rot == 270) ? CGSize(width: box.height, height: box.width) : box.size
     }
 
-    func groups(spreads: Bool) -> [[Int]] {
+    /// Per page: (already a spread, safe to cut in two halves).
+    /// A page much wider than the narrowest one is a spread for sure; a
+    /// landscape page is taken as a spread too, but never cut in half.
+    func wideFlags() -> [(noPair: Bool, split: Bool)] {
+        let sizes = (1...doc.numberOfPages).map { doc.page(at: $0).map { pageSize($0) } ?? .zero }
+        let minW = sizes.map { $0.width }.filter { $0 > 0 }.min() ?? 0
+        return sizes.map { s in
+            let split = minW > 0 && s.width > minW * 1.5
+            return (split || s.width > s.height * 1.2, split)
+        }
+    }
+
+    var alreadySpreads: Bool { wideFlags().contains { $0.noPair } }
+
+    func groups(spreads: Bool) -> [[Piece]] {
         let n = doc.numberOfPages
-        if !spreads { return (1...n).map { [$0] } }
-        var g: [[Int]] = [[1]]
-        var p = 2
+        let wide = wideFlags()
+        var g: [[Piece]] = []
+        var num = 1, p = 1
         while p <= n {
-            if p + 1 <= n { g.append([p, p + 1]); p += 2 } else { g.append([p]); p += 1 }
+            let w = wide[p - 1]
+            if spreads {
+                if w.noPair {
+                    g.append([Piece(page: p, half: 0, number: num, span: w.split ? 2 : 1)])
+                    num += w.split ? 2 : 1
+                    p += 1
+                } else if p > 1, p + 1 <= n, !wide[p].noPair {
+                    g.append([Piece(page: p, half: 0, number: num, span: 1), Piece(page: p + 1, half: 0, number: num + 1, span: 1)])
+                    num += 2
+                    p += 2
+                } else {
+                    g.append([Piece(page: p, half: 0, number: num, span: 1)])
+                    num += 1
+                    p += 1
+                }
+            } else {
+                if w.split {
+                    g.append([Piece(page: p, half: 1, number: num, span: 1)])
+                    g.append([Piece(page: p, half: 2, number: num + 1, span: 1)])
+                    num += 2
+                } else {
+                    g.append([Piece(page: p, half: 0, number: num, span: 1)])
+                    num += 1
+                }
+                p += 1
+            }
         }
         return g
     }
 
-    func groupName(_ g: [Int], spreads: Bool) -> String {
-        if !spreads { return String(format: "%@-page-%03d.jpg", base, g[0]) }
-        if g.count == 2 { return String(format: "%@-spread-%03d-%03d.jpg", base, g[0], g[1]) }
-        return String(format: "%@-spread-%03d.jpg", base, g[0])
+    func groupName(_ g: [Piece], spreads: Bool) -> String {
+        if !spreads { return String(format: "%@-page-%03d.jpg", base, g[0].number) }
+        if g.count == 2 { return String(format: "%@-spread-%03d-%03d.jpg", base, g[0].number, g[1].number) }
+        if g[0].span == 2 { return String(format: "%@-spread-%03d-%03d.jpg", base, g[0].number, g[0].number + 1) }
+        return String(format: "%@-spread-%03d.jpg", base, g[0].number)
     }
 
-    func exportGroup(_ g: [Int], ppi: Double, to url: URL, quality: Double) -> Bool {
+    func exportGroup(_ g: [Piece], ppi: Double, to url: URL, quality: Double) -> Bool {
         return autoreleasepool { () -> Bool in
-            let pages = g.compactMap { doc.page(at: $0) }
+            let pages = g.compactMap { doc.page(at: $0.page) }
             guard pages.count == g.count else { return false }
-            let sizes = pages.map { pageSize($0) }
+            let fulls = pages.map { pageSize($0) }
+            var sizes: [CGSize] = []
+            for (i, f) in fulls.enumerated() { sizes.append(g[i].half == 0 ? f : CGSize(width: f.width / 2, height: f.height)) }
             let totalW = sizes.reduce(0) { $0 + $1.width }
             let maxH = sizes.map { $0.height }.max() ?? 0
             guard totalW > 0, maxH > 0 else { return false }
@@ -620,8 +669,9 @@ final class PDFSource {
                 ctx.saveGState()
                 ctx.scaleBy(x: scale, y: scale)
                 ctx.translateBy(x: x, y: maxH - sz.height)
-                let target = CGRect(x: 0, y: 0, width: sz.width, height: sz.height)
-                ctx.clip(to: target)
+                ctx.clip(to: CGRect(x: 0, y: 0, width: sz.width, height: sz.height))
+                if g[i].half == 2 { ctx.translateBy(x: -fulls[i].width / 2, y: 0) }
+                let target = CGRect(x: 0, y: 0, width: fulls[i].width, height: fulls[i].height)
                 ctx.concatenate(page.getDrawingTransform(.trimBox, rect: target, rotate: 0, preserveAspectRatio: true))
                 ctx.drawPDFPage(page)
                 ctx.restoreGState()
@@ -1058,9 +1108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSCollectionViewDataSo
         } else {
             let g = src.groups(spreads: spreads)
             let ppi = Int(ppis[ppiPopup.indexOfSelectedItem])
+            let note = src.alreadySpreads ? "This PDF is already laid out in spreads. " : ""
             pagesInfo.stringValue = spreads
-                ? "\(src.pageCount) pages → \(g.count) JPG files\nCover alone, then every spread as one picture, with text and graphics, at \(ppi) ppi."
-                : "\(src.pageCount) pages → \(g.count) JPG files\nEvery page as it looks, with text and graphics, at \(ppi) ppi."
+                ? "\(src.pageCount) PDF pages → \(g.count) JPG files\n\(note)One picture per spread, cover alone, with text and graphics, at \(ppi) ppi."
+                : "\(src.pageCount) PDF pages → \(g.count) JPG files\n\(note)One picture per single page, with text and graphics, at \(ppi) ppi."
             setStatus("Ready to export \(g.count) files", cFG)
         }
     }
