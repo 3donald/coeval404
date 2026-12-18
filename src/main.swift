@@ -455,7 +455,7 @@ final class PDFSource {
         return nil
     }
 
-    func walk(_ res: CGPDFDictionaryRef, depth: Int, visited: inout Set<OpaquePointer>, found: (CGPDFStreamRef, CGPDFDictionaryRef?) -> Void) {
+    func walk(_ res: CGPDFDictionaryRef, depth: Int, visited: inout Set<Int>, found: (CGPDFStreamRef, CGPDFDictionaryRef?) -> Void) {
         var xo: CGPDFDictionaryRef?
         guard depth < 8, CGPDFDictionaryGetDictionary(res, "XObject", &xo), let x = xo else { return }
         var csRes: CGPDFDictionaryRef?
@@ -473,8 +473,8 @@ final class PDFSource {
             let st = String(cString: sp)
             if st == "Image" {
                 found(s, csRes)
-            } else if st == "Form", !visited.contains(s) {
-                visited.insert(s)
+            } else if st == "Form", !visited.contains(unsafeBitCast(s, to: Int.self)) {
+                visited.insert(unsafeBitCast(s, to: Int.self))
                 var fr: CGPDFDictionaryRef?
                 if CGPDFDictionaryGetDictionary(d, "Resources", &fr), let f = fr {
                     walk(f, depth: depth + 1, visited: &visited, found: found)
@@ -486,17 +486,18 @@ final class PDFSource {
     /// Finds the real pictures: no masks, no 1-bit art, no tiny elements, no duplicates.
     func scan(progress: (Int, Int) -> Void) -> [Candidate] {
         var out: [Candidate] = []
-        var seenStreams = Set<OpaquePointer>()
+        var seenStreams = Set<Int>()
         var seenContent = Set<String>()
         let total = doc.numberOfPages
         for p in 1...total {
             if let page = doc.page(at: p), let res = resources(of: page) {
-                var visited = Set<OpaquePointer>()
+                var visited = Set<Int>()
                 var idx = 0
                 walk(res, depth: 0, visited: &visited) { s, csRes in
                     autoreleasepool {
-                        if seenStreams.contains(s) { return }
-                        seenStreams.insert(s)
+                        let sid = unsafeBitCast(s, to: Int.self)
+                        if seenStreams.contains(sid) { return }
+                        seenStreams.insert(sid)
                         guard let d = CGPDFStreamGetDictionary(s) else { return }
                         var mask: CGPDFBoolean = 0
                         if CGPDFDictionaryGetBoolean(d, "ImageMask", &mask), mask != 0 { return }

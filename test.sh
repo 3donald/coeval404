@@ -8,8 +8,9 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; FAIL=1; fi; 
 prop() { sips -g "$2" "$1" 2>/dev/null | awk -v k="$2:" '$1==k {print $2}'; }
 
 echo "--- images"
-"$BIN" --extract tests/sample.pdf "$T/img" 500 | tee "$T/log.txt"
-check "exit ok" '[ ${PIPESTATUS[0]} -eq 0 ]'
+"$BIN" --extract tests/sample.pdf "$T/img" 500 > "$T/log.txt"; RC=$?
+cat "$T/log.txt"
+check "exit ok" '[ $RC -eq 0 ]'
 B="$T/img/sample"
 check "6 pictures exported" '[ "$(ls "$T/img" | wc -l | tr -d " ")" = "6" ]'
 check "no failures" '! grep -q "^FAIL" "$T/log.txt"'
