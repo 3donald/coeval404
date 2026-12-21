@@ -165,111 +165,298 @@ func fileContains(_ path: String, _ needle: String) -> Bool {
     return d.range(of: Data(needle.utf8)) != nil
 }
 
-/// Cancella dal file la voce /Producer (software di codifica) sostituendola con spazi:
-/// le posizioni dei byte restano uguali, quindi il PDF resta valido.
-func blankProducer(_ data: Data) -> Data? {
-    var b = [UInt8](data)
-    let key = Array("/Producer".utf8)
+// MARK: - PDF: pulizia senza riscrivere il file
+//
+// I campi vengono sostituiti da spazi della stessa lunghezza: le posizioni dei
+// byte restano uguali, quindi il PDF resta valido e immagini e font non vengono
+// toccati (peso invariato). La riscrittura completa con PDFKit serve solo se i
+// campi sono compressi dentro il file, e viene accettata solo se non lo appesantisce.
+
+let pdfDelims: Set<UInt8> = Set("()<>[]{}/%".utf8)
+
+func isPdfSpace(_ c: UInt8) -> Bool { c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x0C || c == 0x00 }
+
+/// Salta spazi e commenti PDF.
+func pdfSkip(_ b: [UInt8], _ start: Int) -> Int {
+    var k = start
     let n = b.count
-    var changed = false
-    var i = 0
-    func isSpace(_ c: UInt8) -> Bool { c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 || c == 0x0C || c == 0x00 }
-    while i + key.count < n {
-        if b[i] == 0x2F {
-            var match = true
-            for k in 0..<key.count where b[i + k] != key[k] { match = false; break }
-            if match {
-                var j = i + key.count
-                while j < n && isSpace(b[j]) { j += 1 }
-                var end = -1
-                if j < n && b[j] == 0x28 {            // stringa (....)
-                    var depth = 0
-                    var k = j
-                    while k < n {
-                        let c = b[k]
-                        if c == 0x5C { k += 2; continue }
-                        if c == 0x28 { depth += 1 }
-                        else if c == 0x29 { depth -= 1; if depth == 0 { end = k; break } }
-                        k += 1
-                    }
-                } else if j + 1 < n && b[j] == 0x3C && b[j + 1] != 0x3C {   // stringa <hex>
-                    var k = j
-                    while k < n && b[k] != 0x3E { k += 1 }
-                    if k < n { end = k }
-                }
-                if end > 0 {
-                    for x in i...end { b[x] = 0x20 }
-                    changed = true
-                    i = end + 1
-                    continue
-                }
+    while k < n {
+        if isPdfSpace(b[k]) { k += 1; continue }
+        if b[k] == 0x25 { while k < n && b[k] != 0x0A && b[k] != 0x0D { k += 1 }; continue }
+        break
+    }
+    return k
+}
+
+/// Fine di un token semplice (numero, nome, true, null...): indice dell'ultimo byte.
+func pdfTokenEnd(_ b: [UInt8], _ j: Int) -> Int {
+    var k = j
+    while k < b.count && !isPdfSpace(b[k]) && !pdfDelims.contains(b[k]) { k += 1 }
+    return k - 1
+}
+
+func isDigits(_ b: [UInt8], _ from: Int, _ to: Int) -> Bool {
+    if to < from { return false }
+    for x in from...to where b[x] < 0x30 || b[x] > 0x39 { return false }
+    return true
+}
+
+/// Fine (inclusa) del valore PDF che inizia in j, oppure -1 se il valore e malformato.
+func pdfValueEnd(_ b: [UInt8], _ j: Int, _ depth: Int = 0) -> Int {
+    let n = b.count
+    guard j < n, depth < 64 else { return -1 }
+    switch b[j] {
+    case 0x28:                                   // (stringa)
+        var level = 0
+        var k = j
+        while k < n {
+            let c = b[k]
+            if c == 0x5C { k += 2; continue }
+            if c == 0x28 { level += 1 } else if c == 0x29 { level -= 1; if level == 0 { return k } }
+            k += 1
+        }
+        return -1
+    case 0x3C:
+        if j + 1 < n && b[j + 1] == 0x3C {       // << dizionario >>
+            var k = j + 2
+            while true {
+                k = pdfSkip(b, k)
+                guard k + 1 < n else { return -1 }
+                if b[k] == 0x3E && b[k + 1] == 0x3E { return k + 1 }
+                let e = pdfValueEnd(b, k, depth + 1)
+                if e < 0 { return -1 }
+                k = e + 1
             }
+        }
+        var k = j                                // <stringa esadecimale>
+        while k < n && b[k] != 0x3E { k += 1 }
+        return k < n ? k : -1
+    case 0x5B:                                   // [ array ]
+        var k = j + 1
+        while true {
+            k = pdfSkip(b, k)
+            guard k < n else { return -1 }
+            if b[k] == 0x5D { return k }
+            let e = pdfValueEnd(b, k, depth + 1)
+            if e < 0 { return -1 }
+            k = e + 1
+        }
+    case 0x2F:                                   // /Nome
+        return max(j, pdfTokenEnd(b, j + 1))
+    default:
+        let e = pdfTokenEnd(b, j)
+        if e < j { return -1 }
+        // riferimento indiretto "N G R"
+        if isDigits(b, j, e) {
+            let g = pdfSkip(b, e + 1)
+            let ge = pdfTokenEnd(b, g)
+            if ge >= g && isDigits(b, g, ge) {
+                let r = pdfSkip(b, ge + 1)
+                if r < n && b[r] == 0x52 && pdfTokenEnd(b, r) == r { return r }
+            }
+        }
+        return e
+    }
+}
+
+/// Tutte le posizioni di needle in b.
+func pdfFind(_ b: [UInt8], _ needle: [UInt8], from: Int = 0) -> [Int] {
+    var out: [Int] = []
+    let m = needle.count
+    let n = b.count
+    guard m > 0, n >= m else { return out }
+    let first = needle[0]
+    var i = from
+    while i <= n - m {
+        if b[i] == first {
+            var ok = true
+            for k in 1..<m where b[i + k] != needle[k] { ok = false; break }
+            if ok { out.append(i) }
         }
         i += 1
     }
-    return changed ? Data(b) : nil
+    return out
 }
 
-func cleanPDF(_ path: String) throws -> [String] {
-    let fields: [(PDFDocumentAttribute, String)] = [
-        (.authorAttribute, "author"), (.creatorAttribute, "content creator"),
-        (.producerAttribute, "encoding software"), (.titleAttribute, "title"),
-        (.subjectAttribute, "subject"), (.keywordsAttribute, "keywords"),
-    ]
-    var removed: [String] = []
-    var producerPresent = false
-    let xmpBefore = fileContains(path, "x:xmpmeta")
-    let tmp = tmpSibling(path, ext: "pdf")
-    try? FileManager.default.removeItem(atPath: tmp)
-    defer { try? FileManager.default.removeItem(atPath: tmp) }
+/// Svuota il dizionario Info che inizia in start (<<): restano solo le date.
+func blankInfoDict(_ b: inout [UInt8], _ start: Int) -> Bool {
+    let keep: Set<String> = ["CreationDate", "ModDate", "Trapped"]
+    var k = start + 2
+    var changed = false
+    while true {
+        k = pdfSkip(b, k)
+        guard k + 1 < b.count else { break }
+        if b[k] == 0x3E && b[k + 1] == 0x3E { break }
+        guard b[k] == 0x2F else { break }
+        let keyEnd = pdfValueEnd(b, k)
+        if keyEnd < k { break }
+        let name = keyEnd > k ? String(decoding: b[(k + 1)...keyEnd], as: UTF8.self) : ""
+        let v = pdfSkip(b, keyEnd + 1)
+        let vEnd = pdfValueEnd(b, v)
+        if vEnd < v { break }
+        if !keep.contains(name) {
+            for x in k...vEnd { b[x] = 0x20 }
+            changed = true
+        }
+        k = vEnd + 1
+    }
+    return changed
+}
+
+/// Trova gli oggetti Info indicati nei trailer (anche quelli degli aggiornamenti) e li svuota.
+func blankInfoObjects(_ b: inout [UInt8]) -> Bool {
+    var refs = Set<String>()
+    for i in pdfFind(b, Array("/Info".utf8)) {
+        let after = i + 5
+        guard after < b.count, isPdfSpace(b[after]) || pdfDelims.contains(b[after]) else { continue }
+        let v = pdfSkip(b, after)
+        let e = pdfValueEnd(b, v)
+        guard e > v, b[e] == 0x52 else { continue }
+        let parts = String(decoding: b[v..<e], as: UTF8.self).split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\r" || $0 == "\t" })
+        if parts.count == 2 { refs.insert(String(parts[0]) + " " + String(parts[1])) }
+    }
+    var changed = false
+    for r in refs {
+        let header = Array((r + " obj").utf8)
+        for i in pdfFind(b, header) {
+            if i > 0 && b[i - 1] >= 0x30 && b[i - 1] <= 0x39 { continue }
+            let d = pdfSkip(b, i + header.count)
+            guard d + 1 < b.count, b[d] == 0x3C, b[d + 1] == 0x3C else { continue }
+            if blankInfoDict(&b, d) { changed = true }
+        }
+    }
+    return changed
+}
+
+/// Svuota i pacchetti XMP non compressi (autore, programma, cronologia di salvataggio...).
+func blankXMP(_ b: inout [UInt8]) -> Bool {
+    var changed = false
+    for (open, close) in [("<x:xmpmeta", "</x:xmpmeta>"), ("<x:xapmeta", "</x:xapmeta>")] {
+        let closeBytes = Array(close.utf8)
+        for i in pdfFind(b, Array(open.utf8)) {
+            guard b[i] == 0x3C else { continue }   // gia svuotato da un giro precedente
+            guard let j = pdfFind(b, closeBytes, from: i).first else { continue }
+            for x in i..<(j + closeBytes.count) { b[x] = 0x20 }
+            changed = true
+        }
+    }
+    return changed
+}
+
+/// Toglie ogni voce /Producer rimasta (es. "Quartz PDFContext" di macOS).
+func blankProducer(_ b: inout [UInt8]) -> Bool {
+    var changed = false
+    for i in pdfFind(b, Array("/Producer".utf8)) {
+        guard b[i] == 0x2F else { continue }
+        let v = pdfSkip(b, i + 9)
+        guard v < b.count, b[v] == 0x28 || (b[v] == 0x3C && (v + 1 >= b.count || b[v + 1] != 0x3C)) else { continue }
+        let e = pdfValueEnd(b, v)
+        if e < v { continue }
+        for x in i...e { b[x] = 0x20 }
+        changed = true
+    }
+    return changed
+}
+
+let pdfFields: [(PDFDocumentAttribute, String)] = [
+    (.authorAttribute, "author"), (.creatorAttribute, "content creator"),
+    (.producerAttribute, "encoding software"), (.titleAttribute, "title"),
+    (.subjectAttribute, "subject"), (.keywordsAttribute, "keywords"),
+]
+
+/// Etichette dei campi presenti e non vuoti.
+func pdfFieldsPresent(_ doc: PDFDocument) -> [String] {
+    let attrs = doc.documentAttributes ?? [:]
+    var out: [String] = []
+    for (key, label) in pdfFields {
+        guard let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] else { continue }
+        if !pdfText(v).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out.append(label) }
+    }
+    return out
+}
+
+func megabytes(_ n: Int) -> String { String(format: "%.1f MB", Double(n) / 1_048_576) }
+
+/// Risultato della pulizia PDF: campi tolti ed eventuale avviso.
+struct PDFClean { var removed: [String]; var warning: String? }
+
+func cleanPDF(_ path: String) throws -> PDFClean {
     let fm = FileManager.default
+    guard let original = fm.contents(atPath: path) else { throw CleanError("PDF could not be read") }
+    let tmp = tmpSibling(path, ext: "pdf")
+    try? fm.removeItem(atPath: tmp)
+    defer { try? fm.removeItem(atPath: tmp) }
 
-    // 1. legge i campi; se serve, riscrive il PDF senza di essi
-    let (pageTotal, rewrote): (Int, Bool) = try autoreleasepool {
-        guard let doc = PDFDocument(url: URL(fileURLWithPath: path)) else { throw CleanError("PDF could not be read") }
+    // 1. legge i campi presenti
+    let (pageTotal, found): (Int, [String]) = try autoreleasepool {
+        guard let doc = PDFDocument(data: original) else { throw CleanError("PDF could not be read") }
         if doc.isEncrypted { throw CleanError("password-protected PDF, left unchanged") }
-        let attrs = doc.documentAttributes ?? [:]
-        for (key, label) in fields {
-            guard let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] else { continue }
-            let t = pdfText(v).trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { continue }
-            if key == .producerAttribute { producerPresent = true }
-            // la firma di macOS da sola si toglie senza riscrivere il PDF (passo 2)
-            if t.contains("Quartz PDFContext") { continue }
-            removed.append(label)
-        }
-        let n = doc.pageCount
-        if removed.isEmpty && !xmpBefore { return (n, false) }
-        var keep: [AnyHashable: Any] = [:]
-        for key in [PDFDocumentAttribute.creationDateAttribute, .modificationDateAttribute] {
-            if let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] { keep[key.rawValue] = v }
-        }
-        doc.documentAttributes = keep
-        if !doc.write(to: URL(fileURLWithPath: tmp)) { throw CleanError("write failed, file left unchanged") }
-        return (n, true)
-    }
-    if !rewrote && !producerPresent { return [] }
-
-    // 2. toglie la voce "encoding software" che macOS aggiunge salvando
-    let source = rewrote ? tmp : path
-    guard let data = fm.contents(atPath: source) else { throw CleanError("PDF could not be read") }
-    if let patched = blankProducer(data) {
-        do { try patched.write(to: URL(fileURLWithPath: tmp)) } catch { throw CleanError(permissionHint) }
-        if !removed.contains("encoding software") { removed.append("encoding software") }
-    } else if !rewrote {
-        return []
+        return (doc.pageCount, pdfFieldsPresent(doc))
     }
 
-    // 3. controllo: la copia si apre e ha le stesse pagine
-    let ok: Bool = autoreleasepool {
-        guard let check = PDFDocument(url: URL(fileURLWithPath: tmp)) else { return false }
-        return check.pageCount == pageTotal
+    // 2. svuota i campi direttamente nei byte, senza riscrivere il file
+    var b = [UInt8](original)
+    let infoChanged = blankInfoObjects(&b)
+    let xmpChanged = blankXMP(&b)
+    let producerChanged = blankProducer(&b)
+    var data = original
+    var removed: [String] = []
+    if infoChanged || xmpChanged || producerChanged {
+        let patched = Data(b)
+        let (ok, left): (Bool, [String]) = autoreleasepool {
+            guard let check = PDFDocument(data: patched), check.pageCount == pageTotal else { return (false, []) }
+            return (true, pdfFieldsPresent(check))
+        }
+        if !ok { throw CleanError("verification copy invalid, file left unchanged") }
+        data = patched
+        removed = found.filter { !left.contains($0) }
+        if producerChanged && !removed.contains("encoding software") { removed.append("encoding software") }
+        if xmpChanged { removed.append("XMP metadata") }
+    } else if found.isEmpty {
+        return PDFClean(removed: [], warning: nil)
     }
-    if !ok { throw CleanError("verification copy invalid, file left unchanged") }
-    if xmpBefore && !fileContains(tmp, "x:xmpmeta") { removed.append("XMP metadata") }
-    if removed.isEmpty { return [] }
+
+    // 3. campi compressi dentro il file: serve la riscrittura completa, solo se non appesantisce
+    var warning: String?
+    let left: [String] = autoreleasepool { PDFDocument(data: data).map(pdfFieldsPresent) ?? [] }
+    if !left.isEmpty {
+        let rewritten: Data? = autoreleasepool {
+            guard let doc = PDFDocument(data: data) else { return nil }
+            let attrs = doc.documentAttributes ?? [:]
+            var keep: [AnyHashable: Any] = [:]
+            for key in [PDFDocumentAttribute.creationDateAttribute, .modificationDateAttribute] {
+                if let v = attrs[key.rawValue] ?? attrs[AnyHashable(key)] { keep[key.rawValue] = v }
+            }
+            doc.documentAttributes = keep
+            guard let out = doc.dataRepresentation() else { return nil }
+            var ob = [UInt8](out)
+            _ = blankProducer(&ob)
+            _ = blankXMP(&ob)
+            return Data(ob)
+        }
+        let limit = max(original.count + original.count / 10, original.count + 262_144)
+        if let r = rewritten, r.count <= limit {
+            let ok: Bool = autoreleasepool {
+                guard let check = PDFDocument(data: r) else { return false }
+                return check.pageCount == pageTotal
+            }
+            if ok {
+                data = r
+                for l in left where !removed.contains(l) { removed.append(l) }
+            }
+        } else if let r = rewritten {
+            warning = "kept in PDF: " + left.joined(separator: ", ")
+                + " (stored compressed; removing it means rewriting the whole file, which would grow it from "
+                + megabytes(original.count) + " to " + megabytes(r.count) + ")"
+        } else {
+            warning = "kept in PDF: " + left.joined(separator: ", ") + " (could not rewrite the file)"
+        }
+    }
+
+    if data == original { return PDFClean(removed: [], warning: warning) }
+    do { try data.write(to: URL(fileURLWithPath: tmp)) } catch { throw CleanError(permissionHint) }
     try overwriteInPlace(path, with: tmp)
-    return removed
+    return PDFClean(removed: removed, warning: warning)
 }
 
 func refreshIndex(_ path: String) {
@@ -300,7 +487,8 @@ func process(_ path: String) -> CleanResult {
         } else if ext == "pdf" {
             do {
                 let r = try cleanPDF(path)
-                if !r.isEmpty { notes.append("removed from PDF: " + r.joined(separator: ", ")) }
+                if !r.removed.isEmpty { notes.append("removed from PDF: " + r.removed.joined(separator: ", ")) }
+                if let w = r.warning { notes.append(w) }
             } catch { errors.append("document info: \(error)") }
         }
     }

@@ -11,6 +11,7 @@ has() { xattr "$1" 2>/dev/null | grep -Eq "$2"; }
 echo ciao > "$T/file scaricato.txt"
 cp "$T/file scaricato.txt" "$T/sottocartella/annidato.txt"
 python3 tests/make_samples.py "$T"
+cp "$T/rivista prova.pdf" "$T/.rivista originale"
 for f in "$T/file scaricato.txt" "$T/sottocartella/annidato.txt" "$T/documento prova.docx" "$T/scheda prova.pdf" "$T"; do
   xattr -w com.apple.quarantine "0083;5f000000;Safari;ABC" "$f"
   xattr -w com.apple.metadata:kMDItemWhereFroms "https://example.com/x" "$f"
@@ -42,6 +43,15 @@ check "pdf gia pulito: firma macOS tolta" '! grep -a -q "Quartz" "$T/gia pulito.
 check "pdf gia pulito: data creazione conservata" 'grep -a -q "D:20240101" "$T/gia pulito.pdf"'
 check "pdf gia pulito ancora apribile" 'qlmanage -t -o /tmp "$T/gia pulito.pdf" >/dev/null 2>&1'
 check "pdf ancora apribile" 'mdls "$T/scheda prova.pdf" >/dev/null 2>&1 && qlmanage -t -o /tmp "$T/scheda prova.pdf" >/dev/null 2>&1'
+R="$T/rivista prova.pdf"
+check "rivista: stesso peso dopo la pulizia" '[ "$(stat -f%z "$R")" = "$(stat -f%z "$T/.rivista originale")" ]'
+check "rivista: immagine intatta" '[ "$(cmp -l "$R" "$T/.rivista originale" | wc -l)" -lt 2000 ]'
+check "rivista: senza autori" '! grep -a -q -E "Mario Rossi|Luigi Verdi" "$R"'
+check "rivista: senza InDesign e Distiller" '! grep -a -q -E "InDesign|Distiller|ACME" "$R"'
+check "rivista: senza XMP" '! grep -a -q "x:xmpmeta" "$R"'
+check "rivista: segnalibro conservato" 'grep -a -q "Capitolo Uno" "$R"'
+check "rivista: date conservate" 'grep -a -q "D:20240101" "$R" && grep -a -q "D:20240202" "$R"'
+check "rivista ancora apribile" 'qlmanage -t -o /tmp "$R" >/dev/null 2>&1'
 echo "--- metadati PDF dopo la pulizia"; mdls -name kMDItemAuthors -name kMDItemCreator -name kMDItemEncodingApplications -name kMDItemTitle "$T/scheda prova.pdf" || true
 strings "$T/scheda prova.pdf" | grep -E "Producer|Creator|Author" || true
 
