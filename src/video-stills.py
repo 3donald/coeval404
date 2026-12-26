@@ -353,6 +353,17 @@ STILLS_FORMAT = "bv*[vcodec!^=av01][protocol^=http]/b[vcodec!^=av01][protocol^=h
 CLIP_FORMAT = "bv*[vcodec!^=av01]+ba/b[vcodec!^=av01]/bv*+ba/b"
 
 
+QUALITIES = ["Best", "2160p", "1440p", "1080p", "720p"]
+
+
+def quality_sort(quality):
+    """yt-dlp sort: closest resolution at or below the choice (smallest side,
+    so vertical videos work too); the nearest one above if nothing is below."""
+    if not quality or quality == "Best":
+        return []
+    return ["-S", f"res:{int(quality.rstrip('p'))}"]
+
+
 def is_link(text):
     t = text.strip().lower()
     return t.startswith(("http://", "https://", "www.", "youtu.be/", "youtube.com/"))
@@ -437,11 +448,12 @@ def needs_browser_session(message):
     return any(h in m for h in BOT_HINTS)
 
 
-def resolve_link(ytdlp, url):
+def resolve_link(ytdlp, url, quality="Best"):
     """Title, duration, direct stream address and headers of the best video stream.
     If YouTube asks to confirm you are not a bot, it retries with the YouTube
     session of a browser on this Mac (Chrome, Safari, Firefox...)."""
-    base = [ytdlp, "-J", "--no-playlist", "--no-warnings", "-f", STILLS_FORMAT]
+    base = [ytdlp, "-J", "--no-playlist", "--no-warnings", "-f", STILLS_FORMAT] + \
+        quality_sort(quality)
     proc = subprocess.run(base + [url], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, errors="replace", timeout=180)
     if proc.returncode != 0 and needs_browser_session(proc.stderr):
@@ -475,10 +487,11 @@ def ffmpeg_http_args(headers):
     return args
 
 
-def download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder):
+def download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder, quality="1080p"):
     """Downloads the video (with sound) into ~/Downloads/Video Stills. Returns the file."""
     try:
-        return _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder, [])
+        return _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder,
+                              quality_sort(quality))
     except RuntimeError as e:
         if not needs_browser_session(str(e)):
             raise
@@ -486,7 +499,8 @@ def download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder):
         for b in BROWSERS:
             try:
                 return _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event,
-                                      proc_holder, ["--cookies-from-browser", b])
+                                      proc_holder,
+                                      quality_sort(quality) + ["--cookies-from-browser", b])
             except RuntimeError as e2:
                 last = e2
         raise last
@@ -756,7 +770,7 @@ class App:
         self.open_btn.set_enabled(False)
         lk = tk.Frame(top, bg=BG)
         lk.pack(side="left", padx=(18, 0))
-        self.link = LinkEntry(lk, "Paste a YouTube link", width=34, font=(FONT, 12),
+        self.link = LinkEntry(lk, "Paste a YouTube link", width=30, font=(FONT, 12),
                               bg=PANEL, fg=WHITE, insertbackground=WHITE, relief="flat",
                               highlightthickness=1, highlightbackground=LINE,
                               highlightcolor=WHITE)
@@ -764,6 +778,14 @@ class App:
         self.link.bind("<Return>", lambda e: self.on_link())
         self.link_btn = button(lk, "Get", self.on_link, primary=True, size=12, padx=14)
         self.link_btn.pack(side="left", padx=(6, 0))
+        self.q_stills = tk.StringVar(value="Best")
+        self.q_clip = tk.StringVar(value="1080p")
+        self.q_btn = tk.Label(lk, text="", bg=PANEL, fg=WHITE, font=(FONT, 12), padx=10,
+                              pady=4, cursor="hand2", width=7)
+        self.q_btn.pack(side="left", padx=(6, 0))
+        self.q_btn.bind("<Button-1>", self.open_quality_menu)
+        self.q_btn.bind("<Enter>", lambda e: self.q_btn.configure(bg=PANEL_HOVER))
+        self.q_btn.bind("<Leave>", lambda e: self.q_btn.configure(bg=PANEL))
         self.info_lbl = tk.Label(top, text="", bg=BG, fg=MUTED, font=(FONT, 11))
         self.info_lbl.pack(side="left", expand=True)
 
@@ -802,6 +824,7 @@ class App:
     # ------------------------------------------------------------ tabs
 
     def show_tab(self):
+        self.update_quality_btn()
         if self.tab.get() != "Clip":
             self.stop_play()
         self.stills_frame.pack_forget()
@@ -973,18 +996,39 @@ class App:
             except ValueError:
                 self.set_status("Interval must be a positive number", RED)
                 return
-            args = (url, iv, self.s_ratio.get(), self.s_pos.get())
+            args = (url, iv, self.s_ratio.get(), self.s_pos.get(), self.q_stills.get())
             self.start_worker(lambda: self.run_link_stills(*args), "stills")
         else:
             self.stop_play()
-            self.start_worker(lambda: self.run_link_clip(url), "clip")
+            q = self.q_clip.get()
+            self.start_worker(lambda: self.run_link_clip(url, q), "clip")
 
-    def run_link_stills(self, url, iv, ratio_name, pos):
+    def quality_var(self):
+        return self.q_stills if self.tab.get() == "Stills" else self.q_clip
+
+    def update_quality_btn(self):
+        if hasattr(self, "q_btn"):
+            self.q_btn.configure(text=f"{self.quality_var().get()}  \u25be")
+
+    def open_quality_menu(self, e):
+        m = tk.Menu(self.root, tearoff=0)
+        var = self.quality_var()
+        for q in QUALITIES:
+            m.add_radiobutton(label=q, value=q, variable=var, command=self.update_quality_btn)
+        try:
+            m.tk_popup(self.q_btn.winfo_rootx(),
+                       self.q_btn.winfo_rooty() + self.q_btn.winfo_height())
+        finally:
+            m.grab_release()
+
+    def run_link_stills(self, url, iv, ratio_name, pos, quality="Best"):
         status = lambda t: self.msgs.put(("status", t))
         try:
             yt = get_ytdlp(status)
             status("Reading the link…")
-            info = resolve_link(yt, url)
+            info = resolve_link(yt, url, quality)
+            if info.get("height"):
+                status(f"Reading {info['height']}p stream…")
             base = safe_name(info["title"])
 
             def cb(i, n):
@@ -1002,16 +1046,17 @@ class App:
             self.msgs.put(("error", f"Link: {e}"))
             self.msgs.put(("done", None))
 
-    def run_link_clip(self, url):
+    def run_link_clip(self, url, quality="1080p"):
         status = lambda t: self.msgs.put(("status", t))
         try:
             yt = get_ytdlp(status)
-            status("Downloading the video…")
+            status(f"Downloading the video ({quality})…")
 
             def cb(p):
                 self.msgs.put(("progress", p * 100, f"Downloading the video  ·  {int(p * 100)}%"))
 
-            path = download_link(yt, self.ffmpeg, url, cb, self.stop_event, self.procs)
+            path = download_link(yt, self.ffmpeg, url, cb, self.stop_event, self.procs,
+                                 quality)
             if not path:
                 self.msgs.put(("done", "Stopped."))
                 return
@@ -2262,12 +2307,15 @@ def selftest(out_dir):
         check("YouTube helper downloaded", os.path.exists(yt), yt)
         li = resolve_link(yt, url)
         check("read link", li["url"].startswith("http"), li["title"])
+        li720 = resolve_link(yt, url, "720p")
+        check("read link with quality choice", li720["url"].startswith("http"),
+              f"{li720.get('height')}p")
         folder, n = extract_stills(ff, li["url"], 5, "9:16", 0.5, lambda i, k: None, ev,
                                    input_args=ffmpeg_http_args(li["headers"]),
                                    out_dir=os.path.join(LINK_DIR, "link stills"),
                                    base="link")
         check("stills from link", n == 3, f"{n} files {LAST_STILL_ERROR!r}")
-        got = download_link(yt, ff, url, lambda p: None, ev, [])
+        got = download_link(yt, ff, url, lambda p: None, ev, [], "1080p")
         check("download link for Clip", got and probe(ff, got)["audio"], str(got))
     except Exception as e:
         check("links", False, repr(e))
