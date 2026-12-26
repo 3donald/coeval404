@@ -18,7 +18,7 @@ while IFS= read -r -d '' f; do
   fi
 done < <(find "$APP/Contents" -type f -print0)
 echo "== self-test"
-out=$(VIDEO_STILLS_SELFTEST="$PWD/build/selftest" "$APP/Contents/MacOS/Video Stills" 2>&1)
+out=$(VIDEO_STILLS_SELFTEST="$PWD/build/selftest" VIDEO_STILLS_SELFTEST_YOUTUBE="https://www.youtube.com/watch?v=aqz-KE-bpKQ" "$APP/Contents/MacOS/Video Stills" 2>&1)
 code=$?
 echo "$out"
 [ -f build/selftest/report.txt ] && out="$out

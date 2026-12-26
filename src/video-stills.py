@@ -18,6 +18,9 @@ import shutil
 import struct
 import tempfile
 import threading
+import json
+import ssl
+import urllib.request
 import subprocess
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -33,15 +36,19 @@ VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts", ".m2ts",
 
 RATIOS = {"Original": None, "4:5": 4 / 5, "9:16": 9 / 16, "1:1": 1.0}
 
-BG = "#111111"
-PANEL = "#1c1c1c"
-PANEL_HOVER = "#262626"
-LINE = "#333333"
-TRACK = "#2a2a2a"
-TEXT = "#d0d0d0"
-MUTED = "#8a8a8a"
-FAINT = "#5a5a5a"
-WHITE = "#f2f2f2"
+BG = "#3a3a3c"
+PANEL = "#47474a"
+PANEL_HOVER = "#525256"
+LINE = "#5a5a5e"
+TRACK = "#545458"
+TEXT = "#e6e6e6"
+MUTED = "#b0b0b4"
+FAINT = "#86868a"
+WHITE = "#f5f5f5"
+VIDEO_BG = "#2c2c2e"
+OUTLINE_BTN = "#4f4f53"
+OUTLINE_HOVER = "#5c5c61"
+TICK = "#68686c"
 RED = "#ff6b6b"
 FONT = "Helvetica"
 
@@ -74,9 +81,9 @@ def get_ffmpeg():
     return None
 
 
-def probe(ffmpeg, path):
+def probe(ffmpeg, path, input_args=None):
     """Duration, displayed width/height (rotation applied), fps and audio presence."""
-    proc = subprocess.run([ffmpeg, "-hide_banner", "-i", path],
+    proc = subprocess.run([ffmpeg, "-hide_banner"] + (input_args or []) + ["-i", path],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, errors="replace")
     err = proc.stderr
@@ -243,16 +250,19 @@ def run_with_progress(cmd, total, progress_cb, stop_event, proc_holder):
 
 # ================================================================ jobs
 
-def extract_stills(ffmpeg, path, interval, ratio_name, pos, progress_cb, stop_event):
-    """One JPG every `interval` seconds. Returns (output_folder, count)."""
-    info = probe(ffmpeg, path)
+def extract_stills(ffmpeg, path, interval, ratio_name, pos, progress_cb, stop_event,
+                   input_args=None, out_dir=None, base=None):
+    """One JPG every `interval` seconds. Returns (output_folder, count).
+    `path` can also be a web address (with input_args for its headers)."""
+    input_args = input_args or []
+    info = probe(ffmpeg, path, input_args)
     duration = info["duration"]
     ratio = RATIOS[ratio_name]
     vf = crop_filter(info, ratio, pos)
 
-    base = os.path.splitext(os.path.basename(path))[0]
+    base = base or os.path.splitext(os.path.basename(path))[0]
     suffix = "" if not ratio else f"-{ratio_tag(ratio_name)}"
-    out_dir = os.path.join(os.path.dirname(path), f"{base} stills")
+    out_dir = out_dir or os.path.join(os.path.dirname(path), f"{base} stills")
     os.makedirs(out_dir, exist_ok=True)
 
     times = []
@@ -269,7 +279,7 @@ def extract_stills(ffmpeg, path, interval, ratio_name, pos, progress_cb, stop_ev
             break
         out_file = os.path.join(out_dir, f"{base}-{timecode(t)}{suffix}.jpg")
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-               "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1"]
+               "-ss", f"{t:.3f}"] + input_args + ["-i", path, "-frames:v", "1"]
         if vf:
             cmd += ["-vf", vf]
         cmd += ["-q:v", "1", "-qmin", "1", out_file]       # highest JPG quality
@@ -326,6 +336,157 @@ def export_clip(ffmpeg, path, info, start, end, fmt, ratio_name, pos,
     return out
 
 
+# ================================================================ links (YouTube and other sites)
+
+LINK_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "Video Stills")
+SUPPORT_DIR = os.path.join(os.path.expanduser("~"), "Library", "Application Support",
+                           "Video Stills")
+# AV1 is left out: the bundled ffmpeg reads H.264 and VP9
+STILLS_FORMAT = "bv*[vcodec!^=av01][protocol^=http]/b[vcodec!^=av01][protocol^=http]/bv*/b"
+CLIP_FORMAT = "bv*[vcodec!^=av01]+ba/b[vcodec!^=av01]/bv*+ba/b"
+
+
+def is_link(text):
+    t = text.strip().lower()
+    return t.startswith(("http://", "https://", "www.", "youtu.be/", "youtube.com/"))
+
+
+def normalise_link(text):
+    t = text.strip()
+    return t if t.lower().startswith(("http://", "https://")) else "https://" + t
+
+
+def safe_name(title):
+    name = re.sub(r'[\\/:*?"<>|\n\r\t]+', " ", title or "video").strip(" .")
+    return (name or "video")[:80].strip()
+
+
+def ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def get_ytdlp(status_cb):
+    """yt-dlp (free) kept in Application Support; downloaded the first time,
+    updated at most once a day so YouTube keeps working."""
+    os.makedirs(SUPPORT_DIR, exist_ok=True)
+    path = os.path.join(SUPPORT_DIR, "yt-dlp")
+    asset = "yt-dlp_macos" if sys.platform == "darwin" else "yt-dlp_linux"
+    if not os.path.exists(path):
+        status_cb("Downloading the YouTube helper (first time only)…")
+        url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" + asset
+        tmp = path + ".part"
+        with urllib.request.urlopen(url, context=ssl_context(), timeout=120) as r, \
+                open(tmp, "wb") as fh:
+            shutil.copyfileobj(r, fh)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, path)
+    elif time.time() - os.path.getmtime(path) > 86400:
+        status_cb("Checking the YouTube helper for updates…")
+        try:
+            subprocess.run([path, "-U"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=120)
+        except Exception:
+            pass
+        try:
+            os.utime(path)
+        except OSError:
+            pass
+    return path
+
+
+def ffmpeg_link(ffmpeg):
+    """yt-dlp wants a folder with a program called ffmpeg: link the bundled one."""
+    d = os.path.join(SUPPORT_DIR, "bin")
+    os.makedirs(d, exist_ok=True)
+    link = os.path.join(d, "ffmpeg")
+    try:
+        if os.path.islink(link) and os.readlink(link) != ffmpeg:
+            os.remove(link)
+        if not os.path.exists(link):
+            os.symlink(ffmpeg, link)
+    except OSError:
+        pass
+    return d
+
+
+def last_error_line(text):
+    lines = [l for l in (text or "").strip().splitlines() if l.strip()]
+    for l in reversed(lines):
+        if "ERROR" in l:
+            return l.replace("ERROR:", "").strip()
+    return lines[-1] if lines else "could not read this link"
+
+
+def resolve_link(ytdlp, url):
+    """Title, duration, direct stream address and headers of the best video stream."""
+    proc = subprocess.run([ytdlp, "-J", "--no-playlist", "--no-warnings",
+                           "-f", STILLS_FORMAT, url],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, errors="replace", timeout=180)
+    if proc.returncode != 0:
+        raise RuntimeError(last_error_line(proc.stderr))
+    info = json.loads(proc.stdout)
+    fmt = info if info.get("url") else (info.get("requested_formats") or [{}])[0]
+    if not fmt.get("url"):
+        raise RuntimeError("no playable video stream found")
+    return {"title": info.get("title") or "video",
+            "url": fmt["url"],
+            "headers": fmt.get("http_headers") or info.get("http_headers") or {},
+            "height": fmt.get("height")}
+
+
+def ffmpeg_http_args(headers):
+    args = ["-reconnect", "1"]
+    ua = next((v for k, v in headers.items() if k.lower() == "user-agent"), None)
+    if ua:
+        args += ["-user_agent", ua]
+    rest = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k.lower() != "user-agent")
+    if rest:
+        args += ["-headers", rest]
+    return args
+
+
+def download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder):
+    """Downloads the video (with sound) into ~/Downloads/Video Stills. Returns the file."""
+    os.makedirs(LINK_DIR, exist_ok=True)
+    cmd = [ytdlp, "--no-playlist", "--newline", "--no-warnings", "--no-part",
+           "-f", CLIP_FORMAT, "--merge-output-format", "mp4",
+           "--ffmpeg-location", ffmpeg_link(ffmpeg),
+           "-o", os.path.join(LINK_DIR, "%(title).80B.%(ext)s"),
+           "--progress-template", "download:PROG %(progress._percent_str)s",
+           "--print", "after_move:filepath", url]
+    err_file = tempfile.TemporaryFile(mode="w+")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err_file,
+                            text=True, errors="replace")
+    proc_holder.append(proc)
+    out_path = None
+    for line in proc.stdout:
+        if stop_event.is_set():
+            proc.terminate()
+            break
+        line = line.strip()
+        if line.startswith("PROG"):
+            m = re.search(r"([\d.]+)%", line)
+            if m:
+                progress_cb(float(m.group(1)) / 100)
+        elif line and os.path.isabs(line):
+            out_path = line
+    proc.wait()
+    proc_holder.remove(proc)
+    err_file.seek(0)
+    err = err_file.read()
+    err_file.close()
+    if stop_event.is_set():
+        return None
+    if proc.returncode != 0 or not out_path or not os.path.exists(out_path):
+        raise RuntimeError(last_error_line(err))
+    return out_path
+
+
 # ================================================================ small widgets
 
 class Seg(tk.Frame):
@@ -364,7 +525,7 @@ def button(parent, text, command, primary=False, outline=False, size=12, padx=12
     if primary:
         bg, fg, hover, border = WHITE, BG, "#ffffff", WHITE
     elif outline:
-        bg, fg, hover, border = "#2a2a2a", WHITE, "#363636", "#2a2a2a"
+        bg, fg, hover, border = OUTLINE_BTN, WHITE, OUTLINE_HOVER, OUTLINE_BTN
     else:
         bg, fg, hover, border = PANEL, TEXT, PANEL_HOVER, LINE
     lbl = tk.Label(parent, text=text, bg=bg, fg=fg, cursor="hand2", padx=padx, pady=pady,
@@ -448,6 +609,33 @@ class Slider(tk.Canvas):
         self.create_oval(x - 6, 3, x + 6, 15, fill=col, outline="")
 
 
+class LinkEntry(tk.Entry):
+    """Entry with a grey hint text while empty."""
+
+    def __init__(self, parent, hint, **kw):
+        super().__init__(parent, **kw)
+        self.hint = hint
+        self.showing_hint = False
+        self.bind("<FocusIn>", lambda e: self.clear_hint())
+        self.bind("<FocusOut>", lambda e: self.put_hint())
+        self.put_hint()
+
+    def put_hint(self):
+        if not self.get():
+            self.showing_hint = True
+            self.insert(0, self.hint)
+            self.configure(fg=FAINT)
+
+    def clear_hint(self):
+        if self.showing_hint:
+            self.delete(0, "end")
+            self.configure(fg=WHITE)
+            self.showing_hint = False
+
+    def value(self):
+        return "" if self.showing_hint else self.get().strip()
+
+
 def caption(parent, text):
     return tk.Label(parent, text=text, bg=BG, fg=MUTED, font=(FONT, 10))
 
@@ -525,7 +713,17 @@ class App:
         self.open_btn = button(top, "Open folder", self.open_folder)
         self.open_btn.pack(side="right")
         self.open_btn.set_enabled(False)
-        self.info_lbl = tk.Label(top, text="", bg=BG, fg=MUTED, font=(FONT, 12))
+        lk = tk.Frame(top, bg=BG)
+        lk.pack(side="left", padx=(18, 0))
+        self.link = LinkEntry(lk, "Paste a YouTube link", width=34, font=(FONT, 12),
+                              bg=PANEL, fg=WHITE, insertbackground=WHITE, relief="flat",
+                              highlightthickness=1, highlightbackground=LINE,
+                              highlightcolor=WHITE)
+        self.link.pack(side="left", ipady=4)
+        self.link.bind("<Return>", lambda e: self.on_link())
+        self.link_btn = button(lk, "Get", self.on_link, primary=True, size=12, padx=14)
+        self.link_btn.pack(side="left", padx=(6, 0))
+        self.info_lbl = tk.Label(top, text="", bg=BG, fg=MUTED, font=(FONT, 11))
         self.info_lbl.pack(side="left", expand=True)
 
         # ---- footer
@@ -569,6 +767,8 @@ class App:
         self.clip_frame.pack_forget()
         (self.stills_frame if self.tab.get() == "Stills" else self.clip_frame).pack(
             fill="both", expand=True)
+        if hasattr(self, "status") and not self.busy():
+            self.set_status("Ready")
         self.update_info()
 
     def update_info(self):
@@ -586,7 +786,7 @@ class App:
     def build_stills(self, f):
         self.drop = tk.Label(
             f, text=("Drop video files here" if DND_OK else "Drag and drop unavailable")
-                    + "\n\nor click to choose",
+                    + "\n\nor click to choose\n\nor paste a YouTube link at the top",
             bg=PANEL, fg=TEXT, font=(FONT, 15), cursor="hand2")
         self.drop.configure(height=4)
         self.drop.pack(fill="both", expand=True, pady=(0, 14))
@@ -607,7 +807,10 @@ class App:
         r.pack(anchor="w", pady=(3, 0))
         self.interval = tk.StringVar(value="10")
         tk.Spinbox(r, from_=1, to=600, width=5, textvariable=self.interval,
-                   font=(FONT, 13), justify="center").pack(side="left")
+                   font=(FONT, 13), justify="center", bg=PANEL, fg=WHITE,
+                   insertbackground=WHITE, buttonbackground=PANEL, relief="flat",
+                   highlightthickness=1, highlightbackground=LINE,
+                   highlightcolor=WHITE).pack(side="left", ipady=3)
         tk.Label(r, text="seconds", bg=BG, fg=TEXT, font=(FONT, 12)).pack(side="left", padx=8)
 
         c2 = tk.Frame(row, bg=BG)
@@ -706,11 +909,83 @@ class App:
         else:
             self.msgs.put(("done", f"Done. {done_total} stills saved."))
 
+    # ------------------------------------------------------------ links
+
+    def on_link(self):
+        text = self.link.value()
+        if not text or not is_link(text):
+            self.set_status("Paste a YouTube link (or another video page address)", RED)
+            return
+        if not self.ffmpeg:
+            messagebox.showerror("Video Stills", "ffmpeg not found.")
+            return
+        if self.busy():
+            self.set_status("Wait for the current job to finish", RED)
+            return
+        url = normalise_link(text)
+        self.root.focus_set()
+        if self.tab.get() == "Stills":
+            try:
+                iv = float(self.interval.get())
+                if iv <= 0:
+                    raise ValueError
+            except ValueError:
+                self.set_status("Interval must be a positive number", RED)
+                return
+            args = (url, iv, self.s_ratio.get(), self.s_pos.get())
+            self.start_worker(lambda: self.run_link_stills(*args), "stills")
+        else:
+            self.stop_play()
+            self.start_worker(lambda: self.run_link_clip(url), "clip")
+
+    def run_link_stills(self, url, iv, ratio_name, pos):
+        status = lambda t: self.msgs.put(("status", t))
+        try:
+            yt = get_ytdlp(status)
+            status("Reading the link…")
+            info = resolve_link(yt, url)
+            base = safe_name(info["title"])
+
+            def cb(i, n):
+                self.msgs.put(("progress", i / n * 100, f"{base}  ·  {i}/{n}"))
+
+            folder, n = extract_stills(self.ffmpeg, info["url"], iv, ratio_name, pos, cb,
+                                       self.stop_event,
+                                       input_args=ffmpeg_http_args(info["headers"]),
+                                       out_dir=os.path.join(LINK_DIR, f"{base} stills"),
+                                       base=base)
+            self.last_dir = folder
+            word = "Stopped." if self.stop_event.is_set() else "Done."
+            self.msgs.put(("done", f"{word} {n} stills saved in Downloads / Video Stills"))
+        except Exception as e:
+            self.msgs.put(("error", f"Link: {e}"))
+            self.msgs.put(("done", None))
+
+    def run_link_clip(self, url):
+        status = lambda t: self.msgs.put(("status", t))
+        try:
+            yt = get_ytdlp(status)
+            status("Downloading the video…")
+
+            def cb(p):
+                self.msgs.put(("progress", p * 100, f"Downloading the video  ·  {int(p * 100)}%"))
+
+            path = download_link(yt, self.ffmpeg, url, cb, self.stop_event, self.procs)
+            if not path:
+                self.msgs.put(("done", "Stopped."))
+                return
+            self.last_dir = os.path.dirname(path)
+            self.msgs.put(("load_clip", path))
+            self.msgs.put(("done", None))
+        except Exception as e:
+            self.msgs.put(("error", f"Link: {e}"))
+            self.msgs.put(("done", None))
+
     # ------------------------------------------------------------ clip tab layout
 
     def build_clip(self, f):
         # video
-        self.canvas = tk.Canvas(f, bg="#000000", highlightthickness=0, cursor="hand2",
+        self.canvas = tk.Canvas(f, bg=VIDEO_BG, highlightthickness=0, cursor="hand2",
                                 height=120)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.on_canvas_resize)
@@ -973,8 +1248,9 @@ class App:
         if not self.clip_path:
             c.configure(cursor="hand2")
             c.create_text(cw / 2, ch / 2, fill=TEXT, font=(FONT, 16), justify="center",
-                          text=("Drop a video here\n\nor click to choose" if DND_OK
-                                else "Click to choose a video"))
+                          text=("Drop a video here\n\nor click to choose\n\n"
+                                "or paste a YouTube link at the top" if DND_OK
+                                else "Click to choose a video\n\nor paste a YouTube link at the top"))
             return
         if not self.img:
             c.create_text(cw / 2, ch / 2, fill=MUTED, font=(FONT, 12), text="Loading…")
@@ -1294,7 +1570,7 @@ class App:
             while f / fps <= v1:
                 x = self.zoom_x(f / fps)
                 if x >= 12:
-                    c.create_line(x, 21, x, 25, fill="#444444")
+                    c.create_line(x, 21, x, 25, fill=TICK)
                 f += 1
         step = nice_step(span)
         k = int(v0 // step) + (1 if v0 % step else 0)
@@ -1810,6 +2086,8 @@ class App:
                         self.set_status(msg[2], TEXT)
                 elif kind == "status":
                     self.set_status(msg[1], TEXT)
+                elif kind == "load_clip":
+                    self.load_clip(msg[1])
                 elif kind == "error":
                     self.set_status(msg[1], RED)
                 elif kind == "done":
@@ -1879,6 +2157,43 @@ def selftest(out_dir):
     gif = export_clip(ff, src, info, 2, 4, "GIF", "1:1", 0.5, True, 480,
                       lambda p: None, ev, [])
     check("clip GIF 1:1", gif and os.path.getsize(gif) > 1000, str(gif))
+
+    # links: yt-dlp download, reading a link, stills from a stream, download for Clip
+    global LINK_DIR
+    LINK_DIR = os.path.join(out_dir, "links")
+    import http.server
+    import functools
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=out_dir)
+    handler.log_message = lambda *a, **k: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.handle_error = lambda *a, **k: None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/test%20film.mp4"
+    try:
+        yt = get_ytdlp(lambda t: None)
+        check("YouTube helper downloaded", os.path.exists(yt), yt)
+        li = resolve_link(yt, url)
+        check("read link", li["url"].startswith("http"), li["title"])
+        folder, n = extract_stills(ff, li["url"], 5, "9:16", 0.5, lambda i, k: None, ev,
+                                   input_args=ffmpeg_http_args(li["headers"]),
+                                   out_dir=os.path.join(LINK_DIR, "link stills"),
+                                   base="link")
+        check("stills from link", n == 3, f"{n} files")
+        got = download_link(yt, ff, url, lambda p: None, ev, [])
+        check("download link for Clip", got and probe(ff, got)["audio"], str(got))
+    except Exception as e:
+        check("links", False, repr(e))
+    srv.shutdown()
+    yurl = os.environ.get("VIDEO_STILLS_SELFTEST_YOUTUBE")
+    if yurl:
+        try:
+            li = resolve_link(get_ytdlp(lambda t: None), yurl)
+            folder, n = extract_stills(ff, li["url"], 60, "Original", 0.5, lambda i, k: None,
+                                       ev, input_args=ffmpeg_http_args(li["headers"]),
+                                       out_dir=os.path.join(LINK_DIR, "yt stills"), base="yt")
+            report.append(f"INFO  YouTube stills: {n} files, {li.get('height')}p, {li['title']}")
+        except Exception as e:
+            report.append(f"INFO  YouTube not reachable from this machine: {e}")
     try:
         root = TkinterDnD.Tk() if DND_OK else tk.Tk()
         app = App(root)

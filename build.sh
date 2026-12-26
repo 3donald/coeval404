@@ -8,7 +8,7 @@ rm -rf build dist venv && mkdir -p build dist
 "$PY" -m venv venv
 source venv/bin/activate
 pip install --quiet --upgrade pip
-pip install --quiet pyinstaller==6.11.1 tkinterdnd2==0.4.2 imageio-ffmpeg==0.5.1
+pip install --quiet pyinstaller==6.11.1 tkinterdnd2==0.4.2 imageio-ffmpeg==0.5.1 certifi
 
 # icon
 mkdir -p build/icon.iconset
@@ -26,6 +26,7 @@ pyinstaller --noconfirm --clean --windowed \
   --osx-bundle-identifier com.coeval.videostills \
   --collect-all tkinterdnd2 \
   --collect-all imageio_ffmpeg \
+  --collect-data certifi \
   --distpath build/app --workpath build/work --specpath build \
   "$PWD/src/video-stills.py"
 
