@@ -426,10 +426,15 @@ def ffmpeg_link(ffmpeg):
 
 def last_error_line(text):
     lines = [l for l in (text or "").strip().splitlines() if l.strip()]
+    def tidy(l):
+        l = l.replace("ERROR:", "").strip()
+        l = re.sub(r"^\[[^\]]+\]\s*[^:]{0,80}:\s*", "", l)      # "[site] id: " prefix
+        l = re.sub(r"\s*\((caused by|please report|use --).*$", "", l, flags=re.I)
+        return l.strip().rstrip(";") or "could not read this link"
     for l in reversed(lines):
         if "ERROR" in l:
-            return l.replace("ERROR:", "").strip()
-    return lines[-1] if lines else "could not read this link"
+            return tidy(l)
+    return tidy(lines[-1]) if lines else "could not read this link"
 
 
 BOT_HINTS = ("confirm you", "sign in", "cookies", "not a bot", "429")
@@ -996,6 +1001,35 @@ class Backend:
         job = self.jobs.submit("clip", os.path.basename(path), fn)
         return {"job": job.id}
 
+    def api_clipboard(self, a):
+        """Text on the Mac clipboard, for the Paste button."""
+        try:
+            out = subprocess.run(["pbpaste"], stdout=subprocess.PIPE, timeout=5).stdout
+            return {"text": out.decode("utf-8", "replace").strip()}
+        except Exception:
+            return {"text": ""}
+
+    def api_check_link(self, a):
+        url = normalise_link(a["url"])
+
+        def fn(job):
+            job.text = "Checking…"
+            yt = get_ytdlp(lambda t: setattr(job, "text", t))
+            job.text = "Checking…"
+            info = link_info(yt, url)
+            fl = [f for f in _fmts(info) if _has_v(f)]
+            if not fl:
+                raise RuntimeError("no video found on this page")
+            top = max((_short_side(f) for f in fl), default=0)
+            sound = any(_has_a(f) for f in _fmts(info))
+            dur = float(info.get("duration") or 0)
+            job.result = {"ok": True, "title": info.get("title") or "",
+                          "site": info.get("extractor_key") or "", "top": top,
+                          "sound": sound, "duration": dur}
+            job.text = "Works"
+        job = self.jobs.submit("check", url, fn, heavy=False)
+        return {"job": job.id}
+
     def api_stop(self, a):
         self.jobs.stop(a["id"])
         return {"ok": True}
@@ -1190,8 +1224,49 @@ def bind_drop(window, backend):
     doc.events.drop += DOMEventHandler(on_drop, True, True)
 
 
+def fix_mac_keys():
+    """pywebview's own handling of the Command keys fails inside WebKit, so
+    Cmd+V, C, X, A, Z did nothing. Send them through the normal Mac actions,
+    and keep the right-click menu (Paste, Copy) in text fields."""
+    try:
+        import AppKit
+        import objc
+        from webview.platforms import cocoa
+        Host = cocoa.BrowserView.WebKitHost
+    except Exception:
+        return False
+    actions = {"x": "cut:", "c": "copy:", "v": "paste:", "a": "selectAll:"}
+    cmd_flag = getattr(AppKit, "NSEventModifierFlagCommand", 1 << 20)
+    shift_flag = getattr(AppKit, "NSEventModifierFlagShift", 1 << 17)
+
+    def keyDown_(self, event):
+        flags = event.modifierFlags()
+        if flags & cmd_flag:
+            ch = (event.charactersIgnoringModifiers() or "").lower()
+            if ch in actions:
+                AppKit.NSApp.sendAction_to_from_(actions[ch], None, self)
+                return
+            if ch == "z":
+                AppKit.NSApp.sendAction_to_from_("redo:" if flags & shift_flag else "undo:", None, self)
+                return
+            if ch == "q":
+                AppKit.NSApp.terminate_(self)
+                return
+        objc.super(Host, self).keyDown_(event)
+
+    def willOpenMenu_withEvent_(self, menu, event):
+        pass
+
+    objc.classAddMethods(Host, [
+        objc.selector(keyDown_, selector=b"keyDown:", signature=b"v@:@"),
+        objc.selector(willOpenMenu_withEvent_, selector=b"willOpenMenu:withEvent:", signature=b"v@:@@"),
+    ])
+    return True
+
+
 def main():
     import webview
+    fix_mac_keys()
     backend = Backend(get_ffmpeg())
     srv = make_server(backend)
     url = f"http://127.0.0.1:{srv.server_address[1]}/?t={backend.token}"
@@ -1232,12 +1307,47 @@ def run_ui_test(window, report_path):
         moved = st1.get("time", 0) - st0.get("time", 0)
         lines.append(f"{'PASS' if moved > 1.5 else 'FAIL'}  ui playback  moved {moved:.2f}s  {st1}")
         window.evaluate_js("app.testPause()")
+        # Cmd+V typed into the link field
+        subprocess.run(["pbcopy"], input=b"https://example.com/paste-test", timeout=5)
+        window.evaluate_js("app.testFocusLink()")
+        time.sleep(0.5)
+        native_key(window, "v")
+        time.sleep(1.2)
+        val = window.evaluate_js("document.getElementById('link').value")
+        lines.append(f"{'PASS' if val == 'https://example.com/paste-test' else 'FAIL'}  ui Cmd+V pastes into the link field  {val!r}")
+        native_key(window, "a")
+        time.sleep(0.4)
+        sel = window.evaluate_js("(function(){var e=document.getElementById('link');return e.selectionEnd-e.selectionStart})()")
+        lines.append(f"{'PASS' if sel and int(sel) > 10 else 'FAIL'}  ui Cmd+A selects the text  {sel}")
     except Exception as e:
         lines.append(f"FAIL  ui test  {e!r}")
     with open(report_path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
     time.sleep(2)
     window.destroy()
+
+
+def native_key(window, ch):
+    """Sends a real Command+key event to the app window (used by the build test)."""
+    import AppKit
+    from PyObjCTools import AppHelper
+    from webview.platforms import cocoa
+    done = threading.Event()
+
+    def go():
+        try:
+            bv = list(cocoa.BrowserView.instances.values())[0]
+            win = bv.window
+            win.makeKeyAndOrderFront_(None)
+            win.makeFirstResponder_(bv.webview)
+            ev = AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                AppKit.NSEventTypeKeyDown, (0, 0), AppKit.NSEventModifierFlagCommand, 0,
+                win.windowNumber(), None, ch, ch, False, {"v": 9, "a": 0, "c": 8}.get(ch, 0))
+            win.sendEvent_(ev)
+        finally:
+            done.set()
+    AppHelper.callAfter(go)
+    done.wait(5)
 
 
 # ================================================================ self-test (used by the build)
@@ -1385,6 +1495,15 @@ def selftest(out_dir):
         r = j.get("result", {})
         check("read link (no download)", j["state"] == "done" and r.get("link") and
               r.get("duration", 0) > 10, j.get("text", "") + " " + j.get("error", ""))
+        jc = wait(call("check_link", url=f"http://127.0.0.1:{lsrv.server_address[1]}/test%20film.mp4")["job"])
+        check("Check: a working link says it works", jc["state"] == "done" and jc["result"].get("ok"),
+              str(jc.get("result")) + jc.get("error", ""))
+        jb = wait(call("check_link", url=f"http://127.0.0.1:{lsrv.server_address[1]}/nothing-here")["job"])
+        check("Check: a broken link gives a reason", jb["state"] == "error" and jb.get("error"),
+              jb.get("error", "")[:80])
+        if shutil.which("pbcopy"):
+            subprocess.run(["pbcopy"], input=b"clipboard-test", timeout=5)
+            check("Paste button reads the clipboard", call("clipboard")["text"] == "clipboard-test")
         rq = urllib.request.Request(base + r["preview"], headers={"Range": "bytes=0-999"})
         resp = urllib.request.urlopen(rq, timeout=20)
         check("link preview streams with byte ranges", resp.status == 206 and len(resp.read()) == 1000)

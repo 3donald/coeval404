@@ -54,7 +54,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 /* link bar */
 #linkbar{height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;flex:none}
-#link{flex:0 1 560px;min-width:200px;height:32px;padding:0 14px;border-radius:12px;background:rgba(0,0,0,.22);
+#link{flex:0 1 440px;min-width:180px;height:32px;padding:0 14px;border-radius:12px;background:rgba(0,0,0,.22);
   border:1px solid var(--line);outline:none}
 #link:focus{border-color:rgba(255,255,255,.55)}
 #link::placeholder{color:var(--faint)}
@@ -65,6 +65,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #qmenu div{padding:6px 12px;border-radius:8px;cursor:pointer}
 #qmenu div:hover{background:rgba(255,255,255,.14)}
 #qmenu div.sel::before{content:"• "}
+#linkMsg{flex:1;text-align:right;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:6px;display:none}
+#linkMsg.ok{color:var(--green)} #linkMsg.err{color:#ff9a9a} #linkMsg.busy{color:var(--muted)}
 #info{flex:1;text-align:right;color:var(--muted);font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:6px}
 
 /* stage */
@@ -142,9 +144,11 @@ canvas.tl{display:block;width:100%;cursor:pointer}
 
   <section id="linkbar" class="glass">
     <input id="link" type="text" spellcheck="false" placeholder="Paste a YouTube link, or drop a file anywhere">
+    <button id="paste" class="pill" title="Paste the copied link">Paste</button>
+    <button id="check" class="pill" title="Check if the app can read this link">Check</button>
     <button id="get" class="pill primary">Get</button>
     <div id="quality"><button id="qbtn" class="pill">1080p ▾</button><div id="qmenu"></div></div>
-    <div id="info"></div>
+    <div id="info"></div><div id="linkMsg"></div>
   </section>
 
   <main id="stage">
@@ -367,11 +371,54 @@ function openPathInTab(t, path) {
 }
 function openLink() {
   var url = $("link").value.trim();
-  if (!/^(https?:\/\/|www\.|youtu\.be\/|youtube\.com\/)/i.test(url)) { toast("Paste a YouTube link or another video page address", true); return; }
+  if (!validLink(url)) { linkMsg("Paste a YouTube link or another video page address", "err"); return; }
+  linkMsg("");
   var t = targetTab(); t.title = "Reading the link…";
   api("open_link", {url: url}).then(function (o) {
     t.jobs.download = o.job; t.loading = o.job; $("link").value = ""; renderAll();
   }).catch(function (e) { toast(e.message, true); });
+}
+var msgTimer = null;
+function linkMsg(text, cls, keep) {
+  var m = $("linkMsg"), info = $("info");
+  clearTimeout(msgTimer);
+  if (!text) { m.style.display = "none"; info.style.display = ""; return; }
+  m.textContent = text; m.title = text; m.className = cls || ""; m.style.display = "block"; info.style.display = "none";
+  if (!keep) msgTimer = setTimeout(function () { linkMsg(""); }, 14000);
+}
+function validLink(url) { return /^(https?:\/\/|www\.|youtu\.be\/|youtube\.com\/)/i.test(url); }
+function pasteLink() {
+  api("clipboard").then(function (o) {
+    var t = (o.text || "").trim();
+    if (!t) { linkMsg("The clipboard is empty", "err"); return; }
+    $("link").value = t; $("link").focus();
+    if (!validLink(t)) linkMsg("That is not a link", "err"); else linkMsg("");
+  }).catch(function (e) { linkMsg(e.message, "err"); });
+}
+var checkJob = null;
+function checkLink() {
+  var url = $("link").value.trim();
+  if (!validLink(url)) { linkMsg("Paste a link first", "err"); return; }
+  linkMsg("Checking…", "busy", true);
+  api("check_link", {url: url}).then(function (o) { checkJob = o.job; })
+    .catch(function (e) { linkMsg("✗ " + e.message, "err"); });
+}
+function checkResult(j) {
+  if (j.state === "done") {
+    var r = j.result, parts = ["✓ Works"];
+    if (r.top) parts.push("up to " + r.top + "p");
+    parts.push(r.sound ? "sound" : "no sound");
+    if (r.duration) parts.push(fmtLen(r.duration).replace(" s", "s"));
+    linkMsg(parts.join("  ·  "), "ok");
+  } else if (j.state === "error") {
+    var e = j.error || "cannot read this link", short;
+    if (/unsupported url/i.test(e)) short = "✗ Not supported: this site is not supported";
+    else if (/404|not found/i.test(e)) short = "✗ Page not found";
+    else if (/sign in|not a bot|cookies/i.test(e)) short = "✗ YouTube asks to sign in: log in to YouTube in Chrome or Safari";
+    else if (/private/i.test(e)) short = "✗ Private video: your account has no access";
+    else short = "✗ Cannot read this link: " + e;
+    linkMsg(short, "err"); $("linkMsg").title = e;
+  }
 }
 function chooseFiles() {
   api("choose_files").then(function (o) { if (o.paths && o.paths.length) openPaths(o.paths); })
@@ -382,6 +429,9 @@ function chooseFiles() {
 function poll() {
   api("poll").then(function (d) {
     var prev = JOBS; JOBS = d.jobs;
+    if (checkJob && JOBS[checkJob] && (JOBS[checkJob].state === "done" || JOBS[checkJob].state === "error")) {
+      checkResult(JOBS[checkJob]); checkJob = null;
+    }
     (d.events || []).forEach(function (ev) {
       if (ev.type === "open") openPaths(ev.paths);
       if (ev.type === "toast") toast(ev.text, true);
@@ -391,6 +441,7 @@ function poll() {
         var id = t.jobs[k], j = JOBS[id], p = prev[id];
         if (!j || (p && p.state === j.state)) return;
         if (j.state === "done") jobDone(t, k, j);
+        if (j.state === "error" && k === "download") linkMsg("✗ " + j.error, "err");
         if (j.state === "error") { toast(t.title + ": " + j.error, true); if (k === "download" || k === "proxy") { t.loading = null; if (k === "download") t.title = "New tab"; } }
         if (j.state === "stopped" && (k === "download" || k === "proxy")) { t.loading = null; if (k === "download") t.title = "New tab"; }
       });
@@ -734,6 +785,9 @@ function stopJob(kind) { var id = active && active.jobs[kind]; if (id) api("stop
 /* ------------------------------------------------------------------ wiring */
 $("newtab").onclick = function () { addTab(); };
 $("get").onclick = openLink;
+$("paste").onclick = pasteLink;
+$("check").onclick = checkLink;
+$("link").addEventListener("input", function () { if (!checkJob) linkMsg(""); });
 $("link").addEventListener("keydown", function (e) { if (e.key === "Enter") { openLink(); this.blur(); } });
 $("empty").onclick = function (e) { e.stopPropagation(); chooseFiles(); };
 $("play").onclick = togglePlay;
@@ -796,7 +850,8 @@ window.app = {
   openPaths: openPaths,
   testState: function () { return {tabs: tabs.length, duration: v.duration || 0, time: v.currentTime || 0, ready: v.readyState, paused: v.paused, title: active ? active.title : ""}; },
   testPlay: function () { v.muted = true; var p = v.play(); if (p && p.catch) p.catch(function () {}); },
-  testPause: function () { v.pause(); }
+  testPause: function () { v.pause(); },
+  testFocusLink: function () { var l = $("link"); l.value = ""; l.focus(); }
 };
 
 addTab(); setPlayIcon(); renderAll(); poll(); requestAnimationFrame(tick);
