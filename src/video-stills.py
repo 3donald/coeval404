@@ -428,12 +428,30 @@ def last_error_line(text):
     return lines[-1] if lines else "could not read this link"
 
 
+BOT_HINTS = ("confirm you", "sign in", "cookies", "not a bot", "429")
+BROWSERS = ("chrome", "safari", "firefox", "brave", "edge")
+
+
+def needs_browser_session(message):
+    m = (message or "").lower()
+    return any(h in m for h in BOT_HINTS)
+
+
 def resolve_link(ytdlp, url):
-    """Title, duration, direct stream address and headers of the best video stream."""
-    proc = subprocess.run([ytdlp, "-J", "--no-playlist", "--no-warnings",
-                           "-f", STILLS_FORMAT, url],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    """Title, duration, direct stream address and headers of the best video stream.
+    If YouTube asks to confirm you are not a bot, it retries with the YouTube
+    session of a browser on this Mac (Chrome, Safari, Firefox...)."""
+    base = [ytdlp, "-J", "--no-playlist", "--no-warnings", "-f", STILLS_FORMAT]
+    proc = subprocess.run(base + [url], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, errors="replace", timeout=180)
+    if proc.returncode != 0 and needs_browser_session(proc.stderr):
+        for b in BROWSERS:
+            p2 = subprocess.run(base + ["--cookies-from-browser", b, url],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, errors="replace", timeout=180)
+            if p2.returncode == 0:
+                proc = p2
+                break
     if proc.returncode != 0:
         raise RuntimeError(last_error_line(proc.stderr))
     info = json.loads(proc.stdout)
@@ -459,8 +477,24 @@ def ffmpeg_http_args(headers):
 
 def download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder):
     """Downloads the video (with sound) into ~/Downloads/Video Stills. Returns the file."""
+    try:
+        return _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder, [])
+    except RuntimeError as e:
+        if not needs_browser_session(str(e)):
+            raise
+        last = e
+        for b in BROWSERS:
+            try:
+                return _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event,
+                                      proc_holder, ["--cookies-from-browser", b])
+            except RuntimeError as e2:
+                last = e2
+        raise last
+
+
+def _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder, extra):
     os.makedirs(LINK_DIR, exist_ok=True)
-    cmd = [ytdlp, "--no-playlist", "--newline", "--no-warnings", "--no-part",
+    cmd = [ytdlp] + extra + ["--no-playlist", "--newline", "--no-warnings", "--no-part",
            "-f", CLIP_FORMAT, "--merge-output-format", "mp4",
            "--ffmpeg-location", ffmpeg_link(ffmpeg),
            "-o", os.path.join(LINK_DIR, "%(title).80B.%(ext)s"),
@@ -2150,7 +2184,8 @@ def selftest(out_dir):
     subprocess.run([ff, "-y", "-loglevel", "error", "-f", "lavfi",
                     "-i", "testsrc2=size=1920x1080:rate=25", "-f", "lavfi",
                     "-i", "sine=frequency=440", "-t", "12", "-c:v", "libx264",
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src])
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                    "-movflags", "+faststart", src])
     info = probe(ff, src)
     check("probe", info["w"] == 1920 and info["h"] == 1080 and info["audio"], str(info))
     ev = threading.Event()
@@ -2169,10 +2204,56 @@ def selftest(out_dir):
     global LINK_DIR
     LINK_DIR = os.path.join(out_dir, "links")
     import http.server
-    import functools
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=out_dir)
-    handler.log_message = lambda *a, **k: None
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+
+    class RangeHandler(http.server.BaseHTTPRequestHandler):
+        """Serves files with byte ranges, like YouTube's video servers."""
+
+        def log_message(self, *a):
+            pass
+
+        def do_HEAD(self):
+            self.do_GET(body=False)
+
+        def do_GET(self, body=True):
+            from urllib.parse import unquote
+            fp = os.path.join(out_dir, unquote(self.path.lstrip("/")))
+            if not os.path.isfile(fp):
+                self.send_error(404)
+                return
+            size = os.path.getsize(fp)
+            start, end = 0, size - 1
+            rng = self.headers.get("Range")
+            m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
+            if m:
+                if m.group(1):
+                    start = int(m.group(1))
+                    if m.group(2):
+                        end = min(int(m.group(2)), size - 1)
+                else:
+                    start = max(0, size - int(m.group(2)))
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.end_headers()
+            if body:
+                with open(fp, "rb") as fh:
+                    fh.seek(start)
+                    left = end - start + 1
+                    try:
+                        while left > 0:
+                            chunk = fh.read(min(65536, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
     srv.handle_error = lambda *a, **k: None
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_address[1]}/test%20film.mp4"
