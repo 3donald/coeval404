@@ -23,8 +23,8 @@ jobs:
       - name: Screenshot
         continue-on-error: true
         run: |
-          "build/app/Video Stills.app/Contents/MacOS/Video Stills" &
-          sleep 10
+          VIDEO_STILLS_OPEN="$PWD/build/selftest/test film.mp4" "build/app/Video Stills.app/Contents/MacOS/Video Stills" &
+          sleep 14
           screencapture -x dist/screenshot.png || true
           pkill -f "Video Stills.app" || true
       - uses: actions/upload-artifact@v4

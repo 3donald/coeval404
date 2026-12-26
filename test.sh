@@ -27,4 +27,13 @@ grep -q FAIL build/selftest/report.txt 2>/dev/null && fail=1
 [ -f build/selftest/report.txt ] || { echo "no self-test report"; fail=1; }
 [ $code -eq 0 ] || fail=1
 echo "$out" | grep "ffmpeg found" | grep -q "imageio_ffmpeg\|_internal\|Frameworks" || { echo "ffmpeg is not the bundled one"; fail=1; }
+echo "== interface test in WebKit (real window)"
+rm -f build/ui-report.txt
+VIDEO_STILLS_OPEN="$PWD/build/selftest/test film.mp4" VIDEO_STILLS_UI_TEST="$PWD/build/ui-report.txt" \
+  "$APP/Contents/MacOS/Video Stills" >build/ui-log.txt 2>&1 &
+pid=$!
+for i in $(seq 1 90); do [ -f build/ui-report.txt ] && break; sleep 1; done
+sleep 3; kill $pid 2>/dev/null || true
+if [ -f build/ui-report.txt ]; then cat build/ui-report.txt; grep -q FAIL build/ui-report.txt && fail=1; else
+  echo "no interface report"; tail -30 build/ui-log.txt; fail=1; fi
 exit $fail
