@@ -1,0 +1,44 @@
+name: Build Video Stills
+on:
+  push:
+    branches: [video-stills]
+    paths-ignore: ['release/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python 3.12 from python.org (macOS 11+)
+        run: |
+          curl -sSLo py.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
+          sudo installer -pkg py.pkg -target /
+          /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -c "import tkinter, platform; print(platform.python_version(), tkinter.TkVersion)"
+      - name: Build
+        run: ./build.sh
+      - name: Test
+        run: ./test.sh
+      - name: Screenshot
+        continue-on-error: true
+        run: |
+          "build/app/Video Stills.app/Contents/MacOS/Video Stills" &
+          sleep 10
+          screencapture -x dist/screenshot.png || true
+          pkill -f "Video Stills.app" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-stills
+          path: dist/
+      - name: Save app in branch
+        run: |
+          mkdir -p release
+          cp "dist/Video Stills.zip" release/
+          cp dist/screenshot.png release/ 2>/dev/null || true
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add release
+          git commit -m "Built and tested app [skip ci]" || exit 0
+          git push
