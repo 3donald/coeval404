@@ -31,6 +31,11 @@ pyinstaller --noconfirm --clean --windowed \
 
 APP="build/app/Video Stills.app"
 PL="$APP/Contents/Info.plist"
+# keep only the Intel macOS copy of the drag and drop library
+for d in "$APP"/Contents/Frameworks/tkinterdnd2/tkdnd/* "$APP"/Contents/Resources/tkinterdnd2/tkdnd/*; do
+  [ -e "$d" ] || continue
+  case "$(basename "$d")" in osx-x64) ;; *) rm -rf "$d";; esac
+done
 plutil -replace LSMinimumSystemVersion -string "11.0" "$PL"
 plutil -replace NSHighResolutionCapable -bool true "$PL"
 plutil -replace CFBundleShortVersionString -string "1.0" "$PL"
