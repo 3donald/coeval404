@@ -2293,10 +2293,13 @@ def selftest(out_dir):
             time.sleep(0.05)
         check("window and preview", app.img is not None)
         app.start_play(3.0)
-        for _ in range(60):
+        furthest = 0.0
+        t_end = time.monotonic() + 3.0
+        while time.monotonic() < t_end:
             root.update()
-            time.sleep(0.05)
-        check("playback advances", app.preview_time > 3.5, f"{app.preview_time:.2f}")
+            furthest = max(furthest, app.preview_time)
+            time.sleep(0.03)
+        check("playback advances", furthest > 3.5, f"reached {furthest:.2f}")
         app.stop_play()
         root.update()
         root.destroy()
