@@ -250,6 +250,9 @@ def run_with_progress(cmd, total, progress_cb, stop_event, proc_holder):
 
 # ================================================================ jobs
 
+LAST_STILL_ERROR = ""
+
+
 def extract_stills(ffmpeg, path, interval, ratio_name, pos, progress_cb, stop_event,
                    input_args=None, out_dir=None, base=None):
     """One JPG every `interval` seconds. Returns (output_folder, count).
@@ -283,9 +286,13 @@ def extract_stills(ffmpeg, path, interval, ratio_name, pos, progress_cb, stop_ev
         if vf:
             cmd += ["-vf", vf]
         cmd += ["-q:v", "1", "-qmin", "1", out_file]       # highest JPG quality
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           text=True, errors="replace")
         if os.path.exists(out_file) and os.path.getsize(out_file) > 0:
             count += 1
+        else:
+            global LAST_STILL_ERROR
+            LAST_STILL_ERROR = (r.stderr or "").strip()[-400:]
         progress_cb(i + 1, len(times))
     return out_dir, count
 
@@ -2178,7 +2185,7 @@ def selftest(out_dir):
                                    input_args=ffmpeg_http_args(li["headers"]),
                                    out_dir=os.path.join(LINK_DIR, "link stills"),
                                    base="link")
-        check("stills from link", n == 3, f"{n} files")
+        check("stills from link", n == 3, f"{n} files {LAST_STILL_ERROR!r}")
         got = download_link(yt, ff, url, lambda p: None, ev, [])
         check("download link for Clip", got and probe(ff, got)["audio"], str(got))
     except Exception as e:
