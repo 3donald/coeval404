@@ -288,7 +288,7 @@ var quality = store("vs-quality") || "1080p";
 function Tab() {
   return {id: ++seq, title: "New tab", path: null, info: null, url: null, start: 0, end: 0, time: 0,
     ratio: "Original", pos: 0.5, interval: "10", fmt: "MP4", keep: true, gifW: 720,
-    jobs: {}, loading: null, view: [0, 1], lastFolder: null, lastFile: null};
+    jobs: {}, loading: null, view: [0, 1], lastFolder: null, lastFile: null, link: null, previewH: 0};
 }
 function cur() { return active; }
 function hasVideo() { return !!(active && active.info); }
@@ -344,7 +344,7 @@ function renderTabs() {
 
 /* ------------------------------------------------------------------ opening */
 function targetTab() {
-  if (active && !active.path && !active.loading) return active;
+  if (active && !active.path && !active.link && !active.loading) return active;
   return addTab();
 }
 function openPaths(paths) {
@@ -368,8 +368,8 @@ function openPathInTab(t, path) {
 function openLink() {
   var url = $("link").value.trim();
   if (!/^(https?:\/\/|www\.|youtu\.be\/|youtube\.com\/)/i.test(url)) { toast("Paste a YouTube link or another video page address", true); return; }
-  var t = targetTab(); t.title = "Downloading…";
-  api("open_link", {url: url, quality: quality}).then(function (o) {
+  var t = targetTab(); t.title = "Reading the link…";
+  api("open_link", {url: url}).then(function (o) {
     t.jobs.download = o.job; t.loading = o.job; $("link").value = ""; renderAll();
   }).catch(function (e) { toast(e.message, true); });
 }
@@ -399,7 +399,12 @@ function poll() {
   }).catch(function () {}).then(function () { setTimeout(poll, 400); });
 }
 function jobDone(t, kind, j) {
-  if (kind === "download") { t.loading = null; openPathInTab(t, j.result.path); }
+  if (kind === "download") {
+    var r = j.result; t.loading = null; t.link = r.link; t.path = null; t.title = r.title;
+    t.info = {duration: r.duration, w: r.w, h: r.h, fps: r.fps, audio: true};
+    t.url = r.preview; t.previewH = r.preview_h; t.start = 0; t.end = Math.min(10, r.duration); t.time = 0; t.pos = 0.5;
+    fitSelection(t); if (t === active) selectTab(t); else renderTabs();
+  }
   else if (kind === "proxy") { t.loading = null; t.url = j.result.url; if (t === active) selectTab(t); }
   else if (kind === "stills") { t.lastFolder = j.result.folder; toast(t.title + ": " + j.text); }
   else if (kind === "clip") { t.lastFile = j.result.file; t.lastFolder = j.result.folder; toast(j.text); }
@@ -411,7 +416,7 @@ function renderAll() {
   $("empty").style.display = (has || (t && t.loading)) ? "none" : "flex";
   v.style.display = (has && t.url) ? "block" : "none";
   $("cropbar").style.display = has ? "flex" : "none";
-  $("info").textContent = has ? (t.title + "  ·  " + t.info.w + "×" + t.info.h + "  ·  " + fmtTime(t.info.duration)) : "";
+  $("info").textContent = has ? (t.title + "  ·  " + (t.link ? "online, preview " + t.previewH + "p, exports at " + quality : t.info.w + "×" + t.info.h) + "  ·  " + fmtTime(t.info.duration)) : "";
   $("total").textContent = "/ " + fmtTime(dur());
   $("interval").value = t ? t.interval : "10";
   renderSegs(); syncFields(); renderCrop(); renderJobs(); drawTimelines(); renderTabs();
@@ -448,8 +453,9 @@ function jobView(kind, barId, stateId, stopId, openId, idleText) {
   $(openId).style.display = (j && j.state === "done") ? "inline" : "none";
 }
 function renderJobs() {
-  jobView("stills", "stillsBar", "stillsState", "stillsStop", "stillsOpen", "One full-resolution JPG every N seconds, next to the video");
-  jobView("clip", "clipBar", "clipState", "clipStop", "clipOpen", "MP4 or GIF of the selection, next to the video");
+  var dest = active && active.link ? "in Downloads / Video Stills" : "next to the video";
+  jobView("stills", "stillsBar", "stillsState", "stillsStop", "stillsOpen", "One full-resolution JPG every N seconds, " + dest);
+  jobView("clip", "clipBar", "clipState", "clipStop", "clipOpen", "MP4 or GIF of the selection, " + dest);
   var t = active, j = t && t.loading && JOBS[t.loading];
   var ov = $("overlay");
   if (t && t.loading) {
@@ -515,7 +521,7 @@ v.addEventListener("loadedmetadata", function () {
 });
 v.addEventListener("seeked", function () { updateBg(true); });
 v.addEventListener("error", function () {
-  if (active && active.path && active.url && !active.loading) toast("This video cannot be previewed here", true);
+  if (active && (active.path || active.link) && active.url && !active.loading) toast("This video cannot be previewed here", true);
 });
 function seek(t, noFollow) {
   if (!hasVideo()) return;
@@ -714,12 +720,12 @@ $("interval").addEventListener("input", function () { if (active) active.interva
 function exportStills() {
   if (!hasVideo()) return; var t = active, iv = parseFloat(t.interval);
   if (!(iv > 0)) { toast("Interval must be a positive number", true); return; }
-  api("export_stills", {path: t.path, interval: iv, ratio: t.ratio, pos: t.pos})
+  api("export_stills", {path: t.path, link: t.link, quality: quality, interval: iv, ratio: t.ratio, pos: t.pos})
     .then(function (o) { t.jobs.stills = o.job; renderJobs(); }).catch(function (e) { toast(e.message, true); });
 }
 function exportClip() {
   if (!hasVideo()) return; applyFields(); var t = active;
-  api("export_clip", {path: t.path, start: t.start, end: t.end, fmt: t.fmt, ratio: t.ratio, pos: t.pos,
+  api("export_clip", {path: t.path, link: t.link, quality: quality, start: t.start, end: t.end, fmt: t.fmt, ratio: t.ratio, pos: t.pos,
     keep_audio: t.keep, gif_width: t.gifW}).then(function (o) { t.jobs.clip = o.job; renderJobs(); })
     .catch(function (e) { toast(e.message, true); });
 }
@@ -748,12 +754,13 @@ $("openFolder").onclick = function () {
   if (!active) return;
   if (active.lastFolder) api("open_folder", {path: active.lastFolder});
   else if (active.path) api("open_folder", {path: active.path});
+  else if (active.link) api("open_folder", {path: "LINKS"});
 };
 $("qbtn").onclick = function (e) {
   e.stopPropagation(); var m = $("qmenu"); m.innerHTML = "";
   QUALITIES.forEach(function (q) {
     var d = document.createElement("div"); d.textContent = q; if (q === quality) d.className = "sel";
-    d.onclick = function () { quality = q; store("vs-quality", q); m.classList.remove("open"); renderSegs(); };
+    d.onclick = function () { quality = q; store("vs-quality", q); m.classList.remove("open"); renderSegs(); renderAll(); };
     m.appendChild(d);
   });
   m.classList.toggle("open");

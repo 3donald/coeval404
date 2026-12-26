@@ -24,6 +24,7 @@ import threading
 import subprocess
 import urllib.request
 import urllib.parse
+import urllib.error
 import http.server
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts", ".m2ts",
@@ -535,6 +536,134 @@ def _download_link(ytdlp, ffmpeg, url, progress_cb, stop_event, proc_holder, ext
 
 
 
+# ================================================================ links without downloading
+
+def link_info(ytdlp, url):
+    """Everything yt-dlp knows about the page (all formats), no download.
+    Retries with the browser's YouTube session if YouTube asks for it."""
+    base = [ytdlp, "-J", "--no-playlist", "--no-warnings"]
+    proc = subprocess.run(base + [url], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, errors="replace", timeout=180)
+    if proc.returncode != 0 and needs_browser_session(proc.stderr):
+        for b in BROWSERS:
+            p2 = subprocess.run(base + ["--cookies-from-browser", b, url],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, errors="replace", timeout=180)
+            if p2.returncode == 0:
+                proc = p2
+                break
+    if proc.returncode != 0:
+        raise RuntimeError(last_error_line(proc.stderr))
+    info = json.loads(proc.stdout)
+    if info.get("_type") == "playlist" and info.get("entries"):
+        info = info["entries"][0]
+    return info
+
+
+def _fmts(info):
+    fl = [f for f in (info.get("formats") or []) if f.get("url")]
+    if not fl and info.get("url"):
+        fl = [info]
+    return fl
+
+
+def _has_v(f):
+    return f.get("vcodec") not in ("none",)
+
+
+def _has_a(f):
+    return f.get("acodec") not in ("none",)
+
+
+def _http(f):
+    return str(f.get("protocol") or "https").startswith("http")
+
+
+def _short_side(f):
+    w, h = f.get("width") or 0, f.get("height") or 0
+    return min(w, h) if w and h else (h or w or 0)
+
+
+def pick_preview(info):
+    """Light stream with sound that WebKit plays: H.264 + AAC in MP4, up to 720p."""
+    fl = [f for f in _fmts(info) if _http(f) and _has_v(f)]
+    both = [f for f in fl if _has_a(f)]
+    good = [f for f in both if str(f.get("vcodec") or "avc1").startswith("avc1")
+            and (f.get("ext") in (None, "mp4", "m4v", "mov"))]
+    for group in (good, both, fl):
+        if group:
+            small = [f for f in group if _short_side(f) <= 720] or group
+            return max(small, key=lambda f: (_short_side(f), f.get("tbr") or 0))
+    raise RuntimeError("no playable stream found on this page")
+
+
+def pick_export(info, quality):
+    """Best video stream for the chosen quality, plus the best audio stream."""
+    fl = [f for f in _fmts(info) if _http(f) and _has_v(f)
+          and not str(f.get("vcodec") or "").startswith("av01")]
+    if not fl:
+        fl = [f for f in _fmts(info) if _has_v(f)]
+    if not fl:
+        raise RuntimeError("no video stream found on this page")
+    target = None if quality in (None, "", "Best") else int(str(quality).rstrip("p"))
+    pool = fl
+    if target:
+        under = [f for f in fl if _short_side(f) <= target]
+        pool = under or [min(fl, key=_short_side)]
+    top = max(_short_side(f) for f in pool)
+    pool = [f for f in pool if _short_side(f) == top]
+    video = max(pool, key=lambda f: (str(f.get("vcodec") or "avc1").startswith("avc1"),
+                                     f.get("tbr") or 0))
+    audio = None
+    if video.get("acodec") == "none":                 # video-only stream: add the audio one
+        al = [f for f in _fmts(info) if _http(f) and _has_a(f) and not _has_v(f)]
+        if al:
+            audio = max(al, key=lambda f: (f.get("ext") == "m4a", f.get("abr") or f.get("tbr") or 0))
+    return video, audio
+
+
+def export_clip_link(ffmpeg, video, audio, info, title, start, end, fmt, ratio_name, pos,
+                     keep_audio, gif_width, progress_cb, stop_event, proc_holder):
+    """Clip straight from the online streams: only the chosen part is read."""
+    dur = end - start
+    ratio = RATIOS[ratio_name]
+    crop = crop_filter(info, ratio, pos)
+    os.makedirs(LINK_DIR, exist_ok=True)
+    base = safe_name(title)
+    ext = ".mp4" if fmt == "MP4" else ".gif"
+    out = unique_path(os.path.join(LINK_DIR, f"{base}-{timecode(start)}-{ratio_tag(ratio_name)}{ext}"))
+    vargs = ffmpeg_http_args(video.get("http_headers") or {})
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y", "-progress", "pipe:1",
+           "-ss", f"{start:.3f}"] + vargs + ["-i", video["url"]]
+    with_audio = fmt == "MP4" and keep_audio
+    if with_audio and audio:
+        cmd += ["-ss", f"{start:.3f}"] + ffmpeg_http_args(audio.get("http_headers") or {}) + \
+               ["-i", audio["url"]]
+    cmd += ["-t", f"{dur:.3f}"]
+    if fmt == "MP4":
+        cmd += ["-map", "0:v:0"]
+        if with_audio:
+            cmd += ["-map", "1:a:0" if audio else "0:a:0?"]
+        if crop:
+            cmd += ["-vf", crop]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart"]
+        cmd += ["-c:a", "aac", "-b:a", "192k"] if with_audio else ["-an"]
+    else:
+        chain = ([crop] if crop else []) + ["fps=15", f"scale='min({gif_width},iw)':-1:flags=lanczos"]
+        cmd += ["-filter_complex", ",".join(chain) + ",split[a][b];[a]palettegen=stats_mode=diff[p];"
+                "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle", "-an", "-loop", "0"]
+    cmd.append(out)
+    ok, err = run_with_progress(cmd, dur, progress_cb, stop_event, proc_holder)
+    if stop_event.is_set():
+        if os.path.exists(out):
+            os.remove(out)
+        return None
+    if not ok:
+        raise RuntimeError(err)
+    return out
+
+
 # ================================================================ preview proxies
 
 PLAYABLE_V = {"h264", "hevc", "prores"}
@@ -623,14 +752,14 @@ class Jobs:
         self.slots = threading.Semaphore(slots)
         self.lock = threading.Lock()
 
-    def submit(self, kind, label, fn):
+    def submit(self, kind, label, fn, heavy=True):
         job = Job(kind, label)
         with self.lock:
             self.jobs[job.id] = job
 
         def run():
             got = False
-            while not job.stop_event.is_set():
+            while heavy and not job.stop_event.is_set():
                 if self.slots.acquire(timeout=0.2):
                     got = True
                     break
@@ -677,6 +806,7 @@ class Backend:
         self.ffmpeg = ffmpeg
         self.jobs = Jobs(2)
         self.media = {}
+        self.links = {}
         self.events = []
         self.window = None
         self.token = secrets.token_hex(16)
@@ -733,26 +863,63 @@ class Backend:
         out["job"] = job.id
         return out
 
+    def resolve(self, url, job=None):
+        say = (lambda t: setattr(job, "text", t)) if job else (lambda t: None)
+        yt = get_ytdlp(say)
+        say("Reading the link…")
+        info = link_info(yt, url)
+        preview = pick_preview(info)
+        return {"info": info, "preview": preview, "time": time.time(), "url": url}
+
+    def link(self, lid):
+        rec = self.links.get(lid)
+        if not rec:
+            raise RuntimeError("Link expired, paste it again")
+        if time.time() - rec["time"] > 3 * 3600:          # stream addresses expire
+            fresh = self.resolve(rec["url"])
+            rec.update(fresh)
+        return rec
+
     def api_open_link(self, a):
         url = normalise_link(a["url"])
-        quality = a.get("quality", "1080p")
 
         def fn(job):
             job.text = "Getting the YouTube helper…"
-            yt = get_ytdlp(lambda t: setattr(job, "text", t))
-            job.text = f"Downloading ({quality})…"
-
-            def cb(p):
-                job.progress = p
-                job.text = f"Downloading ({quality})  ·  {int(p * 100)}%"
-            path = download_link(yt, self.ffmpeg, url, cb, job.stop_event, job.procs, quality)
-            if path:
-                job.result = {"path": path}
-                job.text = "Downloaded"
-        job = self.jobs.submit("download", url, fn)
+            rec = self.resolve(url, job)
+            lid = hashlib.sha1(url.encode()).hexdigest()[:12]
+            self.links[lid] = rec
+            info, pv = rec["info"], rec["preview"]
+            v, _ = pick_export(info, "Best")
+            duration = float(info.get("duration") or 0)
+            w, h, fps = v.get("width") or pv.get("width"), v.get("height") or pv.get("height"), v.get("fps")
+            if not (duration and w and h):                # sites that give no details: ask ffmpeg
+                job.text = "Reading the video details…"
+                pi = probe(self.ffmpeg, v["url"], ffmpeg_http_args(v.get("http_headers") or {}))
+                duration = duration or pi["duration"]
+                w, h, fps = w or pi["w"], h or pi["h"], fps or pi["fps"]
+                info["duration"] = duration
+            job.result = {"link": lid, "title": info.get("title") or "video",
+                          "duration": duration, "w": w, "h": h, "fps": float(fps or 25),
+                          "preview": f"/remote/{lid}/preview",
+                          "preview_h": _short_side(pv) or min(w, h)}
+            job.text = "Ready"
+        job = self.jobs.submit("resolve", url, fn, heavy=False)
         return {"job": job.id}
 
+    def link_streams(self, lid, quality):
+        rec = self.link(lid)
+        video, audio = pick_export(rec["info"], quality)
+        title = rec["info"].get("title") or "video"
+        w, h = video.get("width"), video.get("height")
+        if not (w and h):
+            pi = probe(self.ffmpeg, video["url"], ffmpeg_http_args(video.get("http_headers") or {}))
+            w, h = pi["w"], pi["h"]
+        info = {"w": w, "h": h, "duration": float(rec["info"].get("duration") or 0)}
+        return video, audio, info, title
+
     def api_export_stills(self, a):
+        if a.get("link"):
+            return self.export_stills_link(a)
         path, iv = a["path"], float(a["interval"])
         ratio, pos = a.get("ratio", "Original"), float(a.get("pos", 0.5))
 
@@ -766,7 +933,50 @@ class Backend:
         job = self.jobs.submit("stills", os.path.basename(path), fn)
         return {"job": job.id}
 
+    def export_stills_link(self, a):
+        iv, ratio, pos = float(a["interval"]), a.get("ratio", "Original"), float(a.get("pos", 0.5))
+        quality = a.get("quality", "Best")
+
+        def fn(job):
+            job.text = "Reading the stream…"
+            video, audio, info, title = self.link_streams(a["link"], quality)
+            base = safe_name(title)
+
+            def cb(i, n):
+                job.progress = i / n
+                job.text = f"{i} / {n} stills  ·  {min(info['w'], info['h'])}p"
+            folder, n = extract_stills(self.ffmpeg, video["url"], iv, ratio, pos, cb, job.stop_event,
+                                       input_args=ffmpeg_http_args(video.get("http_headers") or {}),
+                                       out_dir=os.path.join(LINK_DIR, f"{base} stills"), base=base)
+            job.result = {"folder": folder, "count": n}
+            job.text = f"{n} stills saved in Downloads / Video Stills"
+        job = self.jobs.submit("stills", a["link"], fn)
+        return {"job": job.id}
+
+    def export_clip_link(self, a):
+        quality = a.get("quality", "1080p")
+
+        def fn(job):
+            fmt = a.get("fmt", "MP4")
+            job.text = "Reading the stream…"
+            video, audio, info, title = self.link_streams(a["link"], quality)
+
+            def cb(p):
+                job.progress = p
+                job.text = f"Exporting {fmt}  ·  {int(p * 100)}%"
+            out = export_clip_link(self.ffmpeg, video, audio, info, title, float(a["start"]),
+                                   float(a["end"]), fmt, a.get("ratio", "Original"),
+                                   float(a.get("pos", 0.5)), bool(a.get("keep_audio", True)),
+                                   int(a.get("gif_width", 720)), cb, job.stop_event, job.procs)
+            if out:
+                job.result = {"file": out, "folder": os.path.dirname(out)}
+                job.text = f"Saved {os.path.basename(out)}"
+        job = self.jobs.submit("clip", a["link"], fn)
+        return {"job": job.id}
+
     def api_export_clip(self, a):
+        if a.get("link"):
+            return self.export_clip_link(a)
         path = a["path"]
         info = probe(self.ffmpeg, path)
 
@@ -796,6 +1006,9 @@ class Backend:
 
     def api_open_folder(self, a):
         p = a.get("path") or ""
+        if p == "LINKS":
+            os.makedirs(LINK_DIR, exist_ok=True)
+            p = LINK_DIR
         if os.path.isdir(p):
             subprocess.run(["open", p] if sys.platform == "darwin" else ["xdg-open", p])
         elif os.path.isfile(p):
@@ -838,7 +1051,50 @@ def make_server(backend):
                 if not fp or not os.path.isfile(fp):
                     return self.send_body(404, b"not found", "text/plain")
                 return self.send_file(fp, head=False)
+            if u.path.startswith("/remote/"):
+                return self.send_remote(u.path.split("/")[2])
             return self.send_body(404, b"not found", "text/plain")
+
+        def send_remote(self, lid):
+            """Passes the online preview stream through, with byte ranges, so the
+            player works like with a local file (and the page can read its frames)."""
+            try:
+                rec = backend.link(lid)
+            except Exception:
+                return self.send_body(404, b"not found", "text/plain")
+            for attempt in (0, 1):
+                f = rec["preview"]
+                headers = dict(f.get("http_headers") or {})
+                if self.headers.get("Range"):
+                    headers["Range"] = self.headers["Range"]
+                req = urllib.request.Request(f["url"], headers=headers)
+                try:
+                    up = urllib.request.urlopen(req, timeout=30, context=ssl_context())
+                    break
+                except urllib.error.HTTPError as e:
+                    if e.code in (403, 410) and attempt == 0:
+                        rec.update(backend.resolve(rec["url"]))
+                        continue
+                    return self.send_body(e.code, b"upstream error", "text/plain")
+                except Exception:
+                    return self.send_body(502, b"upstream error", "text/plain")
+            self.send_response(up.status)
+            for h in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if up.headers.get(h):
+                    self.send_header(h, up.headers[h])
+            if not up.headers.get("Accept-Ranges"):
+                self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = up.read(262144)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                up.close()
 
         def do_HEAD(self):
             u = urllib.parse.urlparse(self.path)
@@ -1075,30 +1331,84 @@ def selftest(out_dir):
         check("api", False, repr(e))
 
     # links: yt-dlp download from a seekable local server
-    import functools
+    class RangeHandler(http.server.BaseHTTPRequestHandler):
+        """Serves files with byte ranges, like YouTube's video servers."""
 
-    class RangeHandler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):
             pass
-    lsrv = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), functools.partial(RangeHandler, directory=out_dir))
+
+        def do_HEAD(self):
+            self.do_GET(body=False)
+
+        def do_GET(self, body=True):
+            fp = os.path.join(out_dir, urllib.parse.unquote(self.path.lstrip("/")))
+            if not os.path.isfile(fp):
+                self.send_error(404)
+                return
+            size = os.path.getsize(fp)
+            start, end = 0, size - 1
+            m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if m:
+                if m.group(1):
+                    start = int(m.group(1))
+                    if m.group(2):
+                        end = min(int(m.group(2)), size - 1)
+                elif m.group(2):
+                    start = max(0, size - int(m.group(2)))
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.end_headers()
+            if body:
+                with open(fp, "rb") as fh:
+                    fh.seek(start)
+                    left = end - start + 1
+                    try:
+                        while left > 0:
+                            chunk = fh.read(min(65536, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+    lsrv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
     lsrv.handle_error = lambda *a, **k: None
     threading.Thread(target=lsrv.serve_forever, daemon=True).start()
     try:
-        jl = call("open_link", url=f"http://127.0.0.1:{lsrv.server_address[1]}/test%20film.mp4",
-                  quality="1080p")["job"]
+        jl = call("open_link", url=f"http://127.0.0.1:{lsrv.server_address[1]}/test%20film.mp4")["job"]
         j = wait(jl)
-        got = j.get("result", {}).get("path")
-        check("download link", j["state"] == "done" and got and os.path.exists(got),
-              j.get("text", "") + " " + j.get("error", ""))
+        r = j.get("result", {})
+        check("read link (no download)", j["state"] == "done" and r.get("link") and
+              r.get("duration", 0) > 10, j.get("text", "") + " " + j.get("error", ""))
+        rq = urllib.request.Request(base + r["preview"], headers={"Range": "bytes=0-999"})
+        resp = urllib.request.urlopen(rq, timeout=20)
+        check("link preview streams with byte ranges", resp.status == 206 and len(resp.read()) == 1000)
+        js1 = call("export_stills", link=r["link"], interval=4, ratio="4:5", pos=0.5, quality="Best")["job"]
+        js2 = call("export_clip", link=r["link"], start=2, end=5, fmt="MP4", ratio="9:16", pos=0.5,
+                   keep_audio=True, gif_width=720, quality="1080p")["job"]
+        a1, a2 = wait(js1), wait(js2)
+        check("stills from link stream", a1["state"] == "done" and a1["result"].get("count") == 3,
+              a1.get("text", "") + a1.get("error", ""))
+        f2 = a2.get("result", {}).get("file")
+        p2 = probe(ff, f2) if f2 else {}
+        check("clip from link stream with audio", a2["state"] == "done" and p2.get("audio") and
+              2.8 < p2.get("duration", 0) < 3.3, a2.get("text", "") + a2.get("error", ""))
+        check("nothing downloaded", not any(n.endswith(".mp4") and "test film.mp4" == n
+                                            for n in os.listdir(LINK_DIR)), str(os.listdir(LINK_DIR)))
     except Exception as e:
-        check("download link", False, repr(e))
+        check("links", False, repr(e))
     yurl = os.environ.get("VIDEO_STILLS_SELFTEST_YOUTUBE")
     if yurl:
         try:
-            yt = get_ytdlp(lambda t: None)
-            got = download_link(yt, ff, yurl, lambda p: None, ev, [], "720p")
-            report.append(f"INFO  YouTube download: {got}")
+            info = link_info(get_ytdlp(lambda t: None), yurl)
+            pv = pick_preview(info)
+            vv, aa = pick_export(info, "1080p")
+            report.append(f"INFO  YouTube read: preview {_short_side(pv)}p, export {_short_side(vv)}p, audio {bool(aa)}")
         except Exception as e:
             report.append(f"INFO  YouTube not reachable from this machine: {str(e)[:120]}")
     srv.shutdown()
