@@ -339,7 +339,7 @@ class Seg(tk.Frame):
         self.items = {}
         for opt in options:
             lbl = tk.Label(self, text=opt, font=(FONT, size), padx=12, pady=4,
-                           cursor="hand2", highlightthickness=1)
+                           cursor="hand2", highlightthickness=0)
             lbl.pack(side="left", padx=(0, 4))
             lbl.bind("<Button-1>", lambda e, o=opt: self.select(o))
             self.items[opt] = lbl
@@ -364,12 +364,12 @@ def button(parent, text, command, primary=False, outline=False, size=12, padx=12
     if primary:
         bg, fg, hover, border = WHITE, BG, "#ffffff", WHITE
     elif outline:
-        bg, fg, hover, border = BG, WHITE, PANEL_HOVER, WHITE
+        bg, fg, hover, border = "#2a2a2a", WHITE, "#363636", "#2a2a2a"
     else:
         bg, fg, hover, border = PANEL, TEXT, PANEL_HOVER, LINE
     lbl = tk.Label(parent, text=text, bg=bg, fg=fg, cursor="hand2", padx=padx, pady=pady,
                    font=(FONT, size, "bold" if primary else "normal"),
-                   highlightthickness=1, highlightbackground=border)
+                   highlightthickness=0, highlightbackground=border)
     lbl.enabled = True
 
     def click(e):
@@ -403,6 +403,49 @@ class ThinBar(tk.Canvas):
         w = self.winfo_width()
         if self.value > 0:
             self.create_rectangle(0, 0, w * self.value / 100, 4, fill=WHITE, outline="")
+
+
+class Slider(tk.Canvas):
+    """Flat slider drawn on a canvas (ttk sliders render as a white box on macOS)."""
+
+    def __init__(self, parent, variable, command=None, length=120):
+        super().__init__(parent, width=length, height=18, bg=BG, highlightthickness=0,
+                         cursor="hand2")
+        self.var = variable
+        self.command = command
+        self.enabled = True
+        self.bind("<Configure>", lambda e: self.redraw())
+        self.bind("<ButtonPress-1>", self.on_mouse)
+        self.bind("<B1-Motion>", self.on_mouse)
+        variable.trace_add("write", lambda *a: self.redraw())
+
+    def state(self, flags):
+        self.enabled = "disabled" not in flags
+        self.configure(cursor="hand2" if self.enabled else "arrow")
+        self.redraw()
+
+    def on_mouse(self, e):
+        if not self.enabled:
+            return
+        w = max(1, self.winfo_width() - 14)
+        v = max(0.0, min(1.0, (e.x - 7) / w))
+        self.var.set(v)
+        if self.command:
+            self.command(v)
+
+    def redraw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        try:
+            v = float(self.var.get())
+        except (tk.TclError, ValueError):
+            v = 0.0
+        x = 7 + (w - 14) * v
+        self.create_rectangle(7, 8, w - 7, 10, fill=TRACK, outline="")
+        if self.enabled:
+            self.create_rectangle(7, 8, x, 10, fill=MUTED, outline="")
+        col = WHITE if self.enabled else FAINT
+        self.create_oval(x - 6, 3, x + 6, 15, fill=col, outline="")
 
 
 def caption(parent, text):
@@ -581,8 +624,7 @@ class App:
         self.s_lo = tk.Label(pr, text="Left / Top", bg=BG, fg=MUTED, font=(FONT, 10))
         self.s_lo.pack(side="left")
         self.s_pos = tk.DoubleVar(value=0.5)
-        self.s_scale = ttk.Scale(pr, from_=0, to=1, variable=self.s_pos,
-                                 style="Dark.Horizontal.TScale")
+        self.s_scale = Slider(pr, self.s_pos)
         self.s_scale.pack(side="left", fill="x", expand=True, padx=8)
         self.s_hi = tk.Label(pr, text="Right / Bottom", bg=BG, fg=MUTED, font=(FONT, 10))
         self.s_hi.pack(side="left")
@@ -689,7 +731,7 @@ class App:
         self.play_btn.pack(side="left")
         self.play_btn.bind("<Button-1>", lambda e: self.toggle_play())
         self.sound_btn = tk.Label(tr, text="♪", bg=PANEL, fg=WHITE, font=(FONT, 14),
-                                  width=2, cursor="hand2", highlightthickness=1,
+                                  width=2, cursor="hand2", highlightthickness=0,
                                   highlightbackground=LINE)
         self.sound_btn.pack(side="left", padx=(8, 14))
         self.sound_btn.bind("<Button-1>", lambda e: self.toggle_sound())
@@ -701,7 +743,7 @@ class App:
             b = button(tr, label, lambda k=kind: self.step(k), size=11, padx=10)
             b.pack(side="left", padx=(0, 4))
         self.loop_btn = tk.Label(tr, text="\u21bb Loop", font=(FONT, 11, "bold"), padx=12, pady=4,
-                                 cursor="hand2", highlightthickness=1)
+                                 cursor="hand2", highlightthickness=0)
         self.loop_btn.pack(side="left", padx=(14, 0))
         self.loop_btn.bind("<Button-1>", lambda e: self.toggle_loop())
         self.set_end_btn = button(tr, "Set end   O", self.set_end_here, outline=True, size=11)
@@ -727,8 +769,7 @@ class App:
         button(zr, "+", lambda: self.zoom_by(1 / 1.6), size=11, padx=8, pady=0).pack(
             side="right", padx=(6, 6))
         self.zoom_var = tk.DoubleVar(value=0.0)
-        self.zoom_scale = ttk.Scale(zr, from_=0, to=1, variable=self.zoom_var, length=110,
-                                    style="Dark.Horizontal.TScale", command=self.on_zoom_slider)
+        self.zoom_scale = Slider(zr, self.zoom_var, command=self.on_zoom_slider, length=120)
         self.zoom_scale.pack(side="right")
         button(zr, "\u2212", lambda: self.zoom_by(1.6), size=11, padx=8, pady=0).pack(
             side="right", padx=(0, 6))
