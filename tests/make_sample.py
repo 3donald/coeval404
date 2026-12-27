@@ -16,7 +16,7 @@ s["D2"].number_format = '"€" #,##0.00'
 s["C9"].number_format = "yyyy-mm-dd"  # formatted but empty
 b = io.BytesIO(); P.effect_noise((600, 600), 90).convert("RGB").save(b, "PNG")
 s.add_image(Image(b), "A2")
-t = w.create_sheet("Rent / prices"); t["B2"] = "3 days"; t["C2"] = 45; t.merge_cells("B3:C3"); t["B3"] = "merged"
+t = w.create_sheet("Rent - prices"); t["B2"] = "3 days"; t["C2"] = 45; t.merge_cells("B3:C3"); t["B3"] = "merged"
 w.create_sheet("Empty")
 w.save("tests/sample.xlsx")
 o = openpyxl.Workbook(); o.active.append(["Code", "Price"]); o.active.append(["A1", 10]); o.save("tests/single.xlsx")

@@ -9,7 +9,7 @@ mkdir "$T/a" "$T/b" "$T/c" "$T/d"
 A="$T/a/sample CSV"
 check "two files, empty sheet skipped" '[ "$(ls "$A" | wc -l | tr -d " ")" = "2" ]'
 check "cells identical (comma)" 'python3 tests/check.py "$A/Products.csv" ,'
-check "sheet with slash, merged cell" 'grep -q "^,merged," "$A/Rent - prices.csv" && grep -q "^,3 days,45" "$A/Rent - prices.csv"'
+check "second sheet, merged cell" 'grep -q "^,merged," "$A/Rent - prices.csv" && grep -q "^,3 days,45" "$A/Rent - prices.csv"'
 check "picture counted" 'grep -q "PICTURES 1" "$T/log"'
 "$BIN" --convert tests/sample.xlsx "$T/a" , > /dev/null
 check "nothing overwritten" '[ -d "$T/a/sample CSV 2" ]'
