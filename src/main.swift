@@ -227,7 +227,7 @@ final class Workbook {
         }
         sax.onEnd = { e, t in
             switch e {
-            case "v": value = t; hasValue = true
+            case "v": value = t; hasValue = !t.isEmpty || type == "str"
             case "f": formula = t
             case "t": if phonetic == 0 { inline += t }
             case "rPh": phonetic -= 1
